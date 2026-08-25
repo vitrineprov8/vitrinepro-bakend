@@ -35,6 +35,15 @@ const ADMIN_USER_LIST_FIELDS = [
 
 const LOGIN_AS_EXPIRES_IN = '15m';
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Validade de um plano concedido manualmente pelo admin (cortesia comercial,
+ * parceria, correção de cobrança). Não há assinatura por trás pra renovar
+ * sozinha, então renovar = um novo `PATCH /admin/users/:id/plan`.
+ */
+const MANUAL_PLAN_DURATION_DAYS = 365;
+
 @Injectable()
 export class AdminUsersService {
   constructor(
@@ -80,14 +89,31 @@ export class AdminUsersService {
     userId: string,
     adminId: string,
     dto: UpdateUserPlanDto,
-  ): Promise<{ id: string; plan: string; planStatus: string }> {
+  ): Promise<{
+    id: string;
+    plan: string;
+    planStatus: string;
+    planExpiresAt: Date | null;
+  }> {
     const user = await this.findUserOrFail(userId);
-    const before = { plan: user.plan, planStatus: user.planStatus };
+    const before = {
+      plan: user.plan,
+      planStatus: user.planStatus,
+      planExpiresAt: user.planExpiresAt,
+    };
 
     user.plan = dto.plan;
     // Alteração manual pelo admin sempre ativa o plano (dá o benefício na hora,
     // independentemente de haver ou não uma assinatura/pagamento por trás).
     user.planStatus = PlanStatus.ACTIVE;
+    // ⚠️ `planExpiresAt` é OBRIGATÓRIO pro upgrade surtir efeito. Os 4 pontos que
+    // calculam plano efetivo (`PlanLimitGuard`, `PlansService.getMyPlan`,
+    // `cycle.util`, `StatsService.mrr`) exigem `planStatus===ACTIVE && planExpiresAt
+    // !== null && planExpiresAt > now`. Sem data, `effectivePlan` caía pra FREE e o
+    // painel mostrava "Team (ACTIVE)" enquanto o usuário seguia com limite de FREE.
+    user.planExpiresAt = new Date(
+      Date.now() + MANUAL_PLAN_DURATION_DAYS * MS_PER_DAY,
+    );
     const saved = await this.usersRepository.save(user);
 
     void this.adminAuditLogService.record({
@@ -97,10 +123,19 @@ export class AdminUsersService {
       targetId: saved.id,
       reason: dto.reason,
       payloadBefore: before,
-      payloadAfter: { plan: saved.plan, planStatus: saved.planStatus },
+      payloadAfter: {
+        plan: saved.plan,
+        planStatus: saved.planStatus,
+        planExpiresAt: saved.planExpiresAt,
+      },
     });
 
-    return { id: saved.id, plan: saved.plan, planStatus: saved.planStatus };
+    return {
+      id: saved.id,
+      plan: saved.plan,
+      planStatus: saved.planStatus,
+      planExpiresAt: saved.planExpiresAt,
+    };
   }
 
   /** Promove um usuário a ADMIN. Motivo obrigatório — hoje só era possível via SQL direto. */

@@ -140,7 +140,22 @@ npm run lint             # eslint --fix
 ### B24 — Admin de usuários/vagas (A6)
 - Módulo novo `admin-users` (`AdminUsersService`/`.Controller`/`.Module`, todas as rotas sob `@Controller('admin/users')` + `RolesGuard`/`@Roles(ADMIN)` a nível de classe).
 - `list()` — `GET /admin/users`: busca por `q` (nome/e-mail, `ILIKE`), `persona` (mesmo truque `LIKE` do `simple-array` usado em `hunters.service`), `plan`; sempre projeta só campos seguros (`ADMIN_USER_LIST_FIELDS`) — **nunca** `password`/tokens.
-- `updatePlan()` — `PATCH /admin/users/:id/plan`: `plan`+`reason` obrigatórios; ativa (`planStatus=ACTIVE`) na hora, independente de assinatura real por trás (é override manual do admin).
+- `updatePlan()` — `PATCH /admin/users/:id/plan`: `plan`+`reason` obrigatórios; ativa (`planStatus=ACTIVE`) na hora, independente de assinatura real por trás (é override manual do admin). **Seta também `planExpiresAt` = hoje + `MANUAL_PLAN_DURATION_DAYS` (365)** — ver §Bug do plano manual abaixo. Retorna `planExpiresAt` junto de `plan`/`planStatus`, e o audit log (B23) registra o campo no `payloadBefore`/`payloadAfter`.
+
+#### ⚠️ Bug do plano manual sem `planExpiresAt` (corrigido em 2026-08-25)
+`updatePlan()` gravava `plan`+`planStatus=ACTIVE` mas **nunca tocava `planExpiresAt`**, que ficava `null`. Só que os **4 pontos** que calculam plano efetivo exigem os três campos juntos:
+
+```ts
+planStatus === ACTIVE && planExpiresAt !== null && planExpiresAt > now
+```
+
+`plan-limit.guard.ts:57` (limite de vagas), `plans.service.ts:101` (o que a UI mostra), `vaga-publish-ledger/cycle.util.ts:27` (ciclo de faturamento) e `stats.service.ts:491` (MRR). Com `planExpiresAt=null` os quatro caíam pra `PlanTier.FREE` — o painel admin exibia "Team (ACTIVE)" enquanto `PLAN_VAGA_LIMITS` aplicava o limite de FREE (1 vaga). **Qualquer upgrade manual feito antes desta correção está nesse estado**; achar com:
+
+```sql
+SELECT email, plan, "planStatus" FROM users WHERE plan <> 'FREE' AND "planExpiresAt" IS NULL;
+```
+
+Os fluxos de pagamento (`subscriptions.service.ts:293`) e cupom (`coupons.service.ts:256`) sempre setaram a data corretamente — o caminho quebrado era só o override manual do admin. **Regra geral**: mexeu em `plan`/`planStatus` em qualquer lugar novo, mexa em `planExpiresAt` junto, senão o upgrade é cosmético. Coberto por `admin-users.service.spec.ts` (6 casos; o predicado acima está replicado lá de propósito — se ele mudar nos services, o teste falha e obriga a revisar).
 - `promoteToAdmin()`/`demoteFromAdmin()` — `reason` obrigatório em ambos. `demoteFromAdmin` **bloqueia auto-demote** (`userId === adminId` → 400) pra evitar um admin se trancar fora sem querer. Resolve o gap histórico de "só via SQL direto" (já mordeu 2x em validações anteriores, ver B8).
 - `loginAs()` — `POST /admin/users/:id/login-as`: assina um JWT próprio (`{sub, email, role, impersonatedBy: adminId}`) com **15min de expiração** (`LOGIN_AS_EXPIRES_IN`), reaproveitando o mesmo `JwtStrategy.validate()` (que já busca o user fresco por `sub` — nenhuma mudança necessária no fluxo de auth). **Bloqueia impersonar outro ADMIN** (`target.role === ADMIN` → 403) — superfície de ataque desnecessária. `AdminUsersModule` registra seu **próprio `JwtModule.register()`** (mesmo segredo via env) em vez de reimportar `AuthModule` (que não exporta `JwtModule` hoje) — evita tocar em auth já validado.
 - `anonymize()` — `DELETE /admin/users/:id`: **não é hard-delete** — várias tabelas (`vagas.createdById`, `placements.hunterId`, `vaga_applications`, etc.) referenciam `User.id` por FK; excluir de verdade quebraria histórico de terceiros. Em vez disso, sobrescreve PII (`email`→`anonimizado-<timestamp>@removido.vitrinepro.com`, nome→"Usuário Removido", limpa `avatarUrl`/`bio`/`phone`/`socialLinks`/tokens/etc) e marca `isActive:false`/`isVisible:false`. **Bloqueia auto-anonimizar e anonimizar outro ADMIN** (mesmos guards de `loginAs`/`demoteFromAdmin`). Resolve de forma reutilizável o problema (já registrado em B17/B18/B9) de contas de teste órfãs sem endpoint de exclusão.
