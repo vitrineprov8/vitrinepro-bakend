@@ -116,8 +116,8 @@ export class PlansService {
     let vagasUsed: number;
     if (ctx.team !== null && ctx.quotaOwner) {
       // Team context — expand to all team member ids for the team-wide count
-      const teamUserIds = await this.teamContextHelper.getTeamUserIds(
-        ctx.quotaOwner.id,
+      const teamUserIds = await this.teamContextHelper.getTeamUserIdsForTeam(
+        ctx.team.id,
       );
       vagasUsed = await this.vagasRepository.count({
         where: { createdById: In(teamUserIds) },

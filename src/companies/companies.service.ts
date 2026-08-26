@@ -11,6 +11,7 @@ import { UpdateCompanyDto } from './dto/update-company.dto';
 import { PlanTier, User } from '../users/user.entity';
 import { TeamMember, TeamMemberStatus, TeamRole } from '../teams/team-member.entity';
 import { TeamContextHelper } from '../teams/team-context.helper';
+import { resolveEffectiveTier } from '../plans/plan-limits';
 
 /** Plans that unlock company/client management */
 const COMPANY_ALLOWED_PLANS: PlanTier[] = [PlanTier.TEAM, PlanTier.ENTERPRISE];
@@ -64,15 +65,16 @@ export class CompaniesService {
     const ctx = await this.teamContextHelper.getTeamContext(actor);
     const quotaOwner = ctx.quotaOwner;
 
-    // Plan check against the effective owner
-    this.assertPlanAllowed(quotaOwner.plan);
+    // Plan check against the effective owner — plano EFETIVO (não o cru)
+    this.assertPlanAllowed(resolveEffectiveTier(quotaOwner));
 
     if (ctx.role === TeamRole.RECRUITER) {
-      // RECRUITER: only companies where they are in assignedRecruiters
+      // RECRUITER: only companies where they are in assignedRecruiters,
+      // escopadas ao time ATIVO (multi-time: nunca por ownerId).
       return this.companiesRepository
         .createQueryBuilder('c')
         .leftJoinAndSelect('c.assignedRecruiters', 'ar')
-        .where('c.ownerId = :ownerId', { ownerId: quotaOwner.id })
+        .where('c.teamId = :teamId', { teamId: ctx.team!.id })
         // Filter to companies where the recruiter is assigned
         .andWhere((qb) => {
           const sub = qb
@@ -88,9 +90,13 @@ export class CompaniesService {
         .getMany();
     }
 
-    // OWNER or MANAGER: all companies owned by the quota owner
+    // OWNER or MANAGER — multi-time: em contexto de time, a carteira é a do
+    // TIME ATIVO (teamId), nunca "tudo do dono" (que somaria os clientes de
+    // todos os times de um ENTERPRISE). Sem contexto: clientes próprios.
     return this.companiesRepository.find({
-      where: { ownerId: quotaOwner.id },
+      where: ctx.team
+        ? { teamId: ctx.team.id }
+        : { ownerId: quotaOwner.id },
       relations: ['assignedRecruiters'],
       order: { createdAt: 'DESC' },
     });
@@ -109,7 +115,7 @@ export class CompaniesService {
     const ctx = await this.teamContextHelper.getTeamContext(actor);
     const quotaOwner = ctx.quotaOwner;
 
-    this.assertPlanAllowed(quotaOwner.plan);
+    this.assertPlanAllowed(resolveEffectiveTier(quotaOwner));
 
     const company = this.companiesRepository.create({
       name: dto.name,
@@ -119,6 +125,8 @@ export class CompaniesService {
       website: dto.website ?? null,
       // Always owned by the team owner so company ownership is consistent
       ownerId: quotaOwner.id,
+      // Multi-time: carimba o time ativo — é o teamId que escopa a carteira.
+      teamId: ctx.team?.id ?? null,
     });
 
     return this.companiesRepository.save(company);
@@ -134,14 +142,19 @@ export class CompaniesService {
     const ctx = await this.teamContextHelper.getTeamContext(actor);
     const quotaOwner = ctx.quotaOwner;
 
-    this.assertPlanAllowed(quotaOwner.plan);
+    this.assertPlanAllowed(resolveEffectiveTier(quotaOwner));
 
     const company = await this.companiesRepository.findOne({
       where: { id },
       relations: ['assignedRecruiters'],
     });
 
-    if (!company || company.ownerId !== quotaOwner.id) {
+    // Multi-time: em contexto de time o cliente precisa pertencer ao TIME
+    // ATIVO; sem contexto, ao próprio quotaOwner.
+    const inScope = ctx.team
+      ? company?.teamId === ctx.team.id
+      : company?.ownerId === quotaOwner.id;
+    if (!company || !inScope) {
       throw new NotFoundException('Empresa não encontrada.');
     }
 
@@ -171,21 +184,26 @@ export class CompaniesService {
 
     const company = await this.findOne(id, actor);
     const ctx = await this.teamContextHelper.getTeamContext(actor);
-    const quotaOwner = ctx.quotaOwner;
 
     if (recruiterIds.length === 0) {
       company.assignedRecruiters = [];
       return this.companiesRepository.save(company);
     }
 
-    // Validate each recruiterId is an ACTIVE team member of the quota owner
+    // Validate each recruiterId is an ACTIVE member of THE company's team
+    // (multi-time: `team.ownerId` casaria membros de qualquer time irmão).
+    const scopeTeamId = company.teamId ?? ctx.team?.id;
+    if (!scopeTeamId) {
+      throw new ForbiddenException(
+        'Este cliente não pertence a nenhum time — não é possível atribuir recrutadores.',
+      );
+    }
     const members = await this.teamMembersRepository.find({
       where: {
         userId: In(recruiterIds),
         status: TeamMemberStatus.ACTIVE,
-        team: { ownerId: quotaOwner.id },
+        teamId: scopeTeamId,
       },
-      relations: ['team'],
     });
     const validIds = new Set(members.map((m) => m.userId).filter(Boolean) as string[]);
     const invalid = recruiterIds.filter((rid) => !validIds.has(rid));

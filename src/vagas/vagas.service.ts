@@ -15,7 +15,7 @@ import { HunterInterest, HunterInterestStatus } from '../hunter-interests/hunter
 import { User, UserRole, PlanTier, PlanStatus } from '../users/user.entity';
 import { VagaPublishLedger } from '../vaga-publish-ledger/vaga-publish-ledger.entity';
 import { getCurrentCycle } from '../vaga-publish-ledger/cycle.util';
-import { PLAN_VAGA_LIMITS } from '../plans/plan-limits';
+import { PLAN_VAGA_LIMITS, resolveEffectiveTier } from '../plans/plan-limits';
 import { Company } from '../companies/company.entity';
 import { Team } from '../teams/team.entity';
 import { TeamMember, TeamMemberStatus, TeamRole } from '../teams/team-member.entity';
@@ -257,17 +257,16 @@ export class VagasService {
       .orderBy('vaga.createdAt', 'DESC');
 
     if (ctx.team) {
-      // Team context: vaga pertence ao time se a sua company é do quotaOwner
-      // OU se foi criada por qualquer membro ATIVO do time (T-T03/B81 fix —
-      // antes, vagas de time com companyId null ficavam invisíveis: o join
-      // é LEFT, então "company.ownerId = :ownerId" avalia para NULL/false
-      // quando company é null, excluindo a linha da cláusula WHERE).
-      const teamUserIds = await this.teamContextHelper.getTeamUserIds(
-        ctx.quotaOwner.id,
-      );
+      // Team context: a vaga pertence ao TIME ATIVO por `vaga.teamId`
+      // (carimbado na criação). A metade da company cobre vagas legadas cujo
+      // carimbo não foi backfillado — e resolve o B81 (vaga de time com
+      // companyId null continua visível, agora pelo próprio teamId).
+      // `createdById` NÃO entra mais no predicado: não desempata entre os N
+      // times de um mesmo dono ENTERPRISE — bug pego no E2E, a vaga criada no
+      // time A aparecia também no time B.
       qb.where(
-        '(company.ownerId = :ownerId OR vaga.createdById IN (:...teamUserIds))',
-        { ownerId: ctx.quotaOwner.id, teamUserIds },
+        '(vaga.teamId = :teamId OR company.teamId = :teamId)',
+        { teamId: ctx.team.id },
       );
     } else {
       // Personal context: somente vagas do próprio user E sem associação a
@@ -409,9 +408,11 @@ export class VagasService {
         select: ['id', 'ownerId'],
       });
       if (activeTeam) {
-        // Find first company of the team owner to associate with this vaga
+        // Find first company of the ACTIVE TEAM to associate with this vaga
+        // (multi-time: por teamId — por ownerId pegaria o cliente mais antigo
+        // de OUTRO time do mesmo dono).
         const ownerCompany = await this.companiesRepository.findOne({
-          where: { ownerId: activeTeam.ownerId },
+          where: { teamId: activeTeam.id },
           select: ['id'],
           order: { createdAt: 'ASC' },
         });
@@ -419,18 +420,22 @@ export class VagasService {
       }
     }
 
-    // Validate companyId — must belong to the quota owner's scope
+    // Validate companyId — must belong to the acting team's scope (multi-time:
+    // por teamId quando há contexto; senão, ao próprio quotaOwner)
     let resolvedCompanyId: string | null = contextAutoCompanyId;
     if (dto.companyId) {
       const company = await this.companiesRepository.findOne({
         where: { id: dto.companyId },
-        select: ['id', 'ownerId'],
+        select: ['id', 'ownerId', 'teamId'],
       });
-      if (!company || company.ownerId !== quotaOwner.id) {
+      const inScope = ctx.team
+        ? company?.teamId === ctx.team.id
+        : company?.ownerId === quotaOwner.id;
+      if (!company || !inScope) {
         throw new ForbiddenException('Empresa não encontrada ou não pertence ao time.');
       }
-      // Company plans check against the quota owner's plan
-      const ownerPlan = quotaOwner.plan;
+      // Company plans check against the quota owner's EFFECTIVE plan
+      const ownerPlan = resolveEffectiveTier(quotaOwner);
       if (ownerPlan !== PlanTier.TEAM && ownerPlan !== PlanTier.ENTERPRISE) {
         throw new ForbiddenException(
           'Associar uma empresa a uma vaga requer plano Team ou Enterprise.',
@@ -464,6 +469,10 @@ export class VagasService {
       createdById: user.id,
       companyId: resolvedCompanyId,
       assignedToId,
+      // Multi-time: carimba o time ATIVO. É o que separa as vagas entre os N
+      // times de um mesmo dono ENTERPRISE — `createdById` seria o mesmo id
+      // em todos eles. Null = vaga de contexto pessoal.
+      teamId: ctx.team?.id ?? null,
       segment: dto.segment ?? null,
       allowHunters: dto.allowHunters ?? false,
       hunterContactPhone: dto.hunterContactPhone ?? null,
@@ -517,12 +526,16 @@ export class VagasService {
       } else {
         const company = await this.companiesRepository.findOne({
           where: { id: dto.companyId },
-          select: ['id', 'ownerId'],
+          select: ['id', 'ownerId', 'teamId'],
         });
-        if (!company || company.ownerId !== quotaOwner.id) {
+        const inScope = ctx.team
+          ? company?.teamId === ctx.team.id
+          : company?.ownerId === quotaOwner.id;
+        if (!company || !inScope) {
           throw new ForbiddenException('Empresa não encontrada ou não pertence ao time.');
         }
-        if (quotaOwner.plan !== PlanTier.TEAM && quotaOwner.plan !== PlanTier.ENTERPRISE) {
+        const ownerPlan = resolveEffectiveTier(quotaOwner);
+        if (ownerPlan !== PlanTier.TEAM && ownerPlan !== PlanTier.ENTERPRISE) {
           throw new ForbiddenException(
             'Associar uma empresa a uma vaga requer plano Team ou Enterprise.',
           );
@@ -576,40 +589,38 @@ export class VagasService {
   ): Promise<Vaga> {
     const vaga = await this.findById(vagaId);
 
-    // Determine ownership — admin bypasses all checks
-    if (actorRole !== UserRole.ADMIN) {
-      if (vaga.createdById !== actorId) {
-        // Actor is not the direct owner — check if they are OWNER/MANAGER in the
-        // team that the vaga creator belongs to (team-level delegation).
-        const actorMembership = await this.teamMembersRepository
-          .createQueryBuilder('tm')
-          .innerJoin('tm.team', 'team', 'team.ownerId = :vagaOwnerId', {
-            vagaOwnerId: vaga.createdById,
-          })
-          .where('tm.userId = :actorId', { actorId })
-          .andWhere('tm.status = :status', { status: TeamMemberStatus.ACTIVE })
-          .andWhere("tm.role IN ('OWNER', 'MANAGER')")
-          .getOne();
-
-        if (!actorMembership) {
-          throw new ForbiddenException(
-            'Você não tem permissão para atribuir responsável nesta vaga.',
-          );
-        }
+    // Determine ownership — admin bypasses all checks. Delegação de time via
+    // canManageAsTeamLead (multi-time safe: só OWNER/MANAGER de um time ao
+    // qual o CRIADOR da vaga pertence — antes o join por team.ownerId casava
+    // qualquer time do mesmo dono, permitindo cross-team assign).
+    if (actorRole !== UserRole.ADMIN && vaga.createdById !== actorId) {
+      const canManage = vaga.createdById
+        ? await this.teamContextHelper.canManageAsTeamLead(
+            vaga.createdById,
+            actorId,
+          )
+        : false;
+      if (!canManage) {
+        throw new ForbiddenException(
+          'Você não tem permissão para atribuir responsável nesta vaga.',
+        );
       }
     }
 
     if (targetUserId !== null) {
-      // Verify the target user is an ACTIVE member of the relevant team
-      const vagaOwnerId = vaga.createdById;
-      const membership = await this.teamMembersRepository
-        .createQueryBuilder('tm')
-        .innerJoin('tm.team', 'team', 'team.ownerId = :vagaOwnerId', {
-          vagaOwnerId,
-        })
-        .where('tm.userId = :targetUserId', { targetUserId })
-        .andWhere('tm.status = :status', { status: TeamMemberStatus.ACTIVE })
-        .getOne();
+      // Verify the target user is an ACTIVE member (or OWNER row) of one of
+      // the teams the vaga creator belongs to — nunca de um time irmão.
+      const creatorTeamIds = vaga.createdById
+        ? await this.teamContextHelper.getTeamIdsForUser(vaga.createdById)
+        : [];
+      const membership = creatorTeamIds.length
+        ? await this.teamMembersRepository
+            .createQueryBuilder('tm')
+            .where('tm.teamId IN (:...creatorTeamIds)', { creatorTeamIds })
+            .andWhere('tm.userId = :targetUserId', { targetUserId })
+            .andWhere('tm.status = :status', { status: TeamMemberStatus.ACTIVE })
+            .getOne()
+        : null;
 
       if (!membership) {
         throw new ForbiddenException(
@@ -644,9 +655,11 @@ export class VagasService {
       const vaga = await manager.findOne(Vaga, { where: { id: vagaId } });
       if (!vaga) throw new NotFoundException('Vaga não encontrada.');
 
-      // Authorization check (admin bypasses)
+      // Authorization check (admin bypasses). A variante "InTransaction" foi
+      // unificada em assertVagaAccess: a checagem é só de LEITURA (membros do
+      // time), não precisa do isolamento da transação de publish.
       if (actor.role !== UserRole.ADMIN) {
-        await this.assertVagaAccessInTransaction(vaga, actor, manager);
+        await this.assertVagaAccess(vaga, actor);
       }
 
       if (vaga.status === VagaStatus.PUBLISHED) {
@@ -892,76 +905,19 @@ export class VagasService {
       throw new ForbiddenException('Você não tem permissão para modificar esta vaga.');
     }
 
-    // Check team-level access: actor must be OWNER or MANAGER in the team
-    // whose owner authored this vaga
-    const teamAccess = await this.teamMembersRepository
-      .createQueryBuilder('tm')
-      .innerJoin('tm.team', 'team', 'team.ownerId = :vagaCreatorId', {
-        vagaCreatorId: vaga.createdById,
-      })
-      .where('tm.userId = :actorId', { actorId: actor.id })
-      .andWhere('tm.status = :status', { status: TeamMemberStatus.ACTIVE })
-      .andWhere("tm.role IN ('OWNER', 'MANAGER')")
-      .getOne();
-
-    // Also allow: vaga was created by a team member, and actor is the team OWNER
-    const ownerAccess = await this.teamMembersRepository
-      .createQueryBuilder('tm')
-      .innerJoin('tm.team', 'team', 'team.ownerId = :actorId', {
-        actorId: actor.id,
-      })
-      .where('tm.userId = :vagaCreatorId', { vagaCreatorId: vaga.createdById })
-      .andWhere('tm.status = :status', { status: TeamMemberStatus.ACTIVE })
-      .getOne();
-
-    if (!teamAccess && !ownerAccess) {
-      throw new ForbiddenException('Você não tem permissão para modificar esta vaga.');
-    }
-  }
-
-  /**
-   * Same as assertVagaAccess but runs inside an existing transaction manager.
-   * Used within VagasService.publish() to avoid opening a nested transaction.
-   *
-   * Mirrors the personal-vaga guard: companyId === null AND assignedToId === null
-   * means the vaga was created in personal context and only its author (or admin) may act on it.
-   */
-  private async assertVagaAccessInTransaction(
-    vaga: Vaga,
-    actor: User,
-    manager: import('typeorm').EntityManager,
-  ): Promise<void> {
-    if (actor.role === UserRole.ADMIN) return;
-    if (vaga.createdById === actor.id) return;
-
-    // Personal-context vagas are strictly private to their author.
-    const isPersonalVaga = vaga.companyId === null && vaga.assignedToId === null;
-    if (isPersonalVaga) {
-      throw new ForbiddenException('Você não tem permissão para modificar esta vaga.');
-    }
-
-    const tmRepo = manager.getRepository(TeamMember);
-
-    const teamAccess = await tmRepo
-      .createQueryBuilder('tm')
-      .innerJoin('tm.team', 'team', 'team.ownerId = :vagaCreatorId', {
-        vagaCreatorId: vaga.createdById,
-      })
-      .where('tm.userId = :actorId', { actorId: actor.id })
-      .andWhere('tm.status = :status', { status: TeamMemberStatus.ACTIVE })
-      .andWhere("tm.role IN ('OWNER', 'MANAGER')")
-      .getOne();
-
-    const ownerAccess = await tmRepo
-      .createQueryBuilder('tm')
-      .innerJoin('tm.team', 'team', 'team.ownerId = :actorId', {
-        actorId: actor.id,
-      })
-      .where('tm.userId = :vagaCreatorId', { vagaCreatorId: vaga.createdById })
-      .andWhere('tm.status = :status', { status: TeamMemberStatus.ACTIVE })
-      .getOne();
-
-    if (!teamAccess && !ownerAccess) {
+    // Delegação de time unificada em canManageAsTeamLead (multi-time safe,
+    // mesma regra do B15): OWNER ou MANAGER ACTIVE de um time ao qual o
+    // criador pertence. Isso substitui as duas queries antigas por
+    // `team.ownerId` (que casavam qualquer time do mesmo dono) e alinha a
+    // edição de vaga com a gestão de candidaturas — um MANAGER agora também
+    // pode editar vagas criadas por RECRUITERs do mesmo time.
+    const canManage = vaga.createdById
+      ? await this.teamContextHelper.canManageAsTeamLead(
+          vaga.createdById,
+          actor.id,
+        )
+      : false;
+    if (!canManage) {
       throw new ForbiddenException('Você não tem permissão para modificar esta vaga.');
     }
   }

@@ -4,13 +4,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { randomBytes } from 'crypto';
 import { Team } from './team.entity';
 import { TeamMember, TeamMemberStatus, TeamRole } from './team-member.entity';
 import { User, PlanTier } from '../users/user.entity';
 import { Vaga } from '../vagas/vaga.entity';
-import { PLAN_SEAT_LIMITS } from '../plans/plan-limits';
+import { PLAN_SEAT_LIMITS, resolveEffectiveTier } from '../plans/plan-limits';
 import { TeamContextHelper } from './team-context.helper';
 import { MailService } from '../mail/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -28,6 +28,8 @@ export class TeamsService {
     private teamMembersRepository: Repository<TeamMember>,
     @InjectRepository(Vaga)
     private vagasRepository: Repository<Vaga>,
+    @InjectRepository(User)
+    private usersRepository: Repository<User>,
     private teamContextHelper: TeamContextHelper,
     private mailService: MailService,
     private notificationsService: NotificationsService,
@@ -48,30 +50,70 @@ export class TeamsService {
   }
 
   /**
-   * Returns the team context for the given user:
-   *  1. If the user is the OWNER of a team → return that team.
-   *  2. If the user is an ACTIVE member of any team → return that team.
-   *  3. Otherwise, if the user has a TEAM or ENTERPRISE plan → create a new team
-   *     seeded with the OWNER member row.
-   *  4. If the user is on FREE or RECRUITER → throw 403 PLAN_TIER_REQUIRED.
+   * Multi-time — resolve o time ATUANTE do usuário para os endpoints de
+   * gestão deste módulo (espelho de TeamContextHelper.getTeamContext):
+   *  1. `activeContextTeamId` setado e válido (owner ou membro ACTIVE) → esse time.
+   *  2. Senão, o primeiro time possuído (createdAt ASC).
+   *  3. Senão, a primeira membership ACTIVE.
+   *  4. Senão → null. NUNCA cria time.
    */
-  async getOrCreateForUser(user: User): Promise<Team> {
-    // 1. Check if user owns a team
-    const ownedTeam = await this.teamsRepository.findOne({
+  private async resolveActingTeamOrNull(user: User): Promise<Team | null> {
+    if (user.activeContextTeamId) {
+      const ctxTeam = await this.teamsRepository.findOne({
+        where: { id: user.activeContextTeamId },
+        relations: ['members'],
+      });
+      if (ctxTeam) {
+        if (ctxTeam.ownerId === user.id) return ctxTeam;
+        const isMember = await this.teamMembersRepository.findOne({
+          where: {
+            teamId: ctxTeam.id,
+            userId: user.id,
+            status: TeamMemberStatus.ACTIVE,
+          },
+        });
+        if (isMember) return ctxTeam;
+      }
+      // Contexto inválido/obsoleto (time deletado ou saiu do time): cai nos
+      // fallbacks, mesmo comportamento silencioso do getTeamContext.
+    }
+
+    const owned = await this.teamsRepository.find({
       where: { ownerId: user.id },
       relations: ['members'],
+      order: { createdAt: 'ASC' },
+      take: 1,
     });
-    if (ownedTeam) return ownedTeam;
+    if (owned.length > 0) return owned[0];
 
-    // 2. Check if user is an ACTIVE member of any team
     const activeMembership = await this.teamMembersRepository.findOne({
       where: { userId: user.id, status: TeamMemberStatus.ACTIVE },
       relations: ['team', 'team.members'],
     });
-    if (activeMembership?.team) return activeMembership.team;
+    return activeMembership?.team ?? null;
+  }
 
-    // 3. Create team if plan allows
-    if (!TEAM_ALLOWED_PLANS.includes(user.plan)) {
+  /** Como resolveActingTeamOrNull, mas 403 PLAN_TIER_REQUIRED quando não há time. */
+  private async resolveActingTeam(user: User): Promise<Team> {
+    const team = await this.resolveActingTeamOrNull(user);
+    if (!team) {
+      throw new ForbiddenException({
+        code: 'PLAN_TIER_REQUIRED',
+        requiredTiers: ['TEAM', 'ENTERPRISE'],
+        message: 'Sua conta ainda não tem um time.',
+      });
+    }
+    return team;
+  }
+
+  /**
+   * Multi-time — criação EXPLÍCITA de um time (POST /me/teams).
+   * 1º time: exige plano efetivo TEAM/ENTERPRISE. 2º+ time: exige ENTERPRISE.
+   * Também ativa o contexto no novo time, para o front cair direto nele.
+   */
+  async createTeam(actor: User, dto: { name: string }): Promise<Team> {
+    const tier = resolveEffectiveTier(actor);
+    if (!TEAM_ALLOWED_PLANS.includes(tier)) {
       throw new ForbiddenException({
         code: 'PLAN_TIER_REQUIRED',
         requiredTiers: ['TEAM', 'ENTERPRISE'],
@@ -79,29 +121,71 @@ export class TeamsService {
       });
     }
 
-    // Create team with the user as owner
+    const ownedCount = await this.teamsRepository.count({
+      where: { ownerId: actor.id },
+    });
+    if (ownedCount >= 1 && tier !== PlanTier.ENTERPRISE) {
+      throw new ForbiddenException({
+        code: 'ENTERPRISE_REQUIRED',
+        message: 'Possuir mais de um time é exclusivo do plano Enterprise.',
+      });
+    }
+
     const team = await this.teamsRepository.save(
       this.teamsRepository.create({
-        name: `Time de ${user.firstName ?? user.email}`,
-        ownerId: user.id,
+        name: dto.name.trim(),
+        ownerId: actor.id,
       }),
     );
 
-    // Create the OWNER member row (ACTIVE immediately — no invite needed)
     await this.teamMembersRepository.save(
       this.teamMembersRepository.create({
         teamId: team.id,
-        userId: user.id,
+        userId: actor.id,
         invitedEmail: null,
         role: TeamRole.OWNER,
         status: TeamMemberStatus.ACTIVE,
       }),
     );
 
+    // Ativa o contexto no time recém-criado (mesma validação que o
+    // setActiveContext do profile faria: o ator é o owner).
+    await this.usersRepository.update(actor.id, {
+      activeContextTeamId: team.id,
+    });
+
     return this.teamsRepository.findOne({
       where: { id: team.id },
       relations: ['members'],
     }) as Promise<Team>;
+  }
+
+  /**
+   * Returns the team context for the given user (GET /me/team):
+   *  1. Time atuante via resolveActingTeamOrNull (segue activeContextTeamId).
+   *  2. Otherwise, if the user has an effective TEAM/ENTERPRISE plan → create
+   *     a new team seeded with the OWNER member row (compat "primeira visita"
+   *     das páginas consultoria — TODO: remover o auto-create quando o
+   *     WorkspaceSwitcher com criação explícita estiver em produção).
+   *  3. Sem plano válido → throw 403 PLAN_TIER_REQUIRED.
+   */
+  async getOrCreateForUser(user: User): Promise<Team> {
+    const existing = await this.resolveActingTeamOrNull(user);
+    if (existing) return existing;
+
+    // Create team if plan allows — plano EFETIVO (ACTIVE + não expirado),
+    // não o campo cru: um plano expirado/cosmético não pode criar time.
+    if (!TEAM_ALLOWED_PLANS.includes(resolveEffectiveTier(user))) {
+      throw new ForbiddenException({
+        code: 'PLAN_TIER_REQUIRED',
+        requiredTiers: ['TEAM', 'ENTERPRISE'],
+        message: 'Funcionalidade disponível apenas para planos Team e Enterprise.',
+      });
+    }
+
+    return this.createTeam(user, {
+      name: `Time de ${user.firstName ?? user.email}`,
+    });
   }
 
   /**
@@ -116,11 +200,13 @@ export class TeamsService {
   ): Promise<Array<{ id: string; name: string; ownerId: string; role: TeamRole }>> {
     const results = new Map<string, { id: string; name: string; ownerId: string; role: TeamRole }>();
 
-    // Owned team
-    const ownedTeam = await this.teamsRepository.findOne({
+    // Owned teams — multi-time: `find` (não findOne), um ENTERPRISE pode
+    // possuir vários times.
+    const ownedTeams = await this.teamsRepository.find({
       where: { ownerId: user.id },
+      order: { createdAt: 'ASC' },
     });
-    if (ownedTeam) {
+    for (const ownedTeam of ownedTeams) {
       results.set(ownedTeam.id, {
         id: ownedTeam.id,
         name: ownedTeam.name,
@@ -162,27 +248,39 @@ export class TeamsService {
     actor: User,
     dto: { email: string; role: TeamRole },
   ): Promise<TeamMember> {
-    const team = await this.getOrCreateForUser(actor);
+    // Multi-time: age sobre o time ATUANTE (segue o switcher), nunca side-cria.
+    const team = await this.resolveActingTeam(actor);
 
     // Assert actor is OWNER or MANAGER (delegates to TeamContextHelper)
     await this.assertOwnerOrManager(team, actor);
 
-    // Seat limit check — always charged against the team owner's plan.
-    // getOrCreateForUser guarantees `team` has ownerId set; load owner if actor
-    // is a MANAGER (so we read the right plan tier).
+    // Seat limit check — always charged against the team owner's EFFECTIVE
+    // plan (ACTIVE + não expirado). getOrCreateForUser guarantees `team` has
+    // ownerId set; load owner if actor is a MANAGER (so we read the right tier).
     const teamWithOwner = await this.teamsRepository.findOne({
       where: { id: team.id },
       relations: ['owner'],
     });
-    const ownerPlan: PlanTier = teamWithOwner?.owner?.plan ?? actor.plan;
+    const ownerPlan: PlanTier = resolveEffectiveTier(
+      teamWithOwner?.owner ?? actor,
+    );
     const limit = PLAN_SEAT_LIMITS[ownerPlan];
     if (limit !== -1) {
-      const usedCount = await this.teamMembersRepository.count({
-        where: {
-          teamId: team.id,
-          status: In([TeamMemberStatus.ACTIVE, TeamMemberStatus.PENDING]),
-        },
-      });
+      // Assentos são POR CONTA, agregados: soma os membros (ACTIVE+PENDING,
+      // excluindo as linhas OWNER) de TODOS os times do dono do plano, +1 pelo
+      // próprio dono (que ocupa um acesso uma única vez, mesmo com N times).
+      // Antes o count era por time — com multi-time (ENTERPRISE→TEAM downgrade)
+      // isso multiplicaria os assentos de graça.
+      const memberCount = await this.teamMembersRepository
+        .createQueryBuilder('m')
+        .innerJoin('m.team', 't')
+        .where('t.ownerId = :ownerId', { ownerId: team.ownerId })
+        .andWhere('m.status IN (:...statuses)', {
+          statuses: [TeamMemberStatus.ACTIVE, TeamMemberStatus.PENDING],
+        })
+        .andWhere('m.role != :ownerRole', { ownerRole: TeamRole.OWNER })
+        .getCount();
+      const usedCount = memberCount + 1;
       if (usedCount >= limit) {
         throw new ForbiddenException({
           code: 'SEAT_LIMIT_REACHED',
@@ -344,7 +442,7 @@ export class TeamsService {
    * Neither OWNER nor MANAGER rows can be self-removed (use team dissolution for that).
    */
   async removeMember(actor: User, memberId: string): Promise<void> {
-    const team = await this.getOrCreateForUser(actor);
+    const team = await this.resolveActingTeam(actor);
 
     // Resolve actor's role in this team
     const actorMember = await this.teamMembersRepository.findOne({
@@ -385,16 +483,18 @@ export class TeamsService {
     if (target.userId) {
       // Escopo: só vagas DESTE time (o mesmo membro pode pertencer a mais de
       // um time) — usa a mesma regra de "vaga do time" do resto do backend
-      // (company do owner deste time OU createdById de um membro deste time).
-      const teamUserIds = await this.teamContextHelper.getTeamUserIds(team.ownerId);
+      // (vaga.teamId, ou a company do time nas vagas legadas).
       await this.vagasRepository
         .createQueryBuilder()
         .update(Vaga)
         .set({ assignedToId: actor.id })
         .where('assignedToId = :removedUserId', { removedUserId: target.userId })
         .andWhere(
-          '("companyId" IN (SELECT id FROM companies WHERE "ownerId" = :teamOwnerId) OR "createdById" IN (:...teamUserIds))',
-          { teamOwnerId: team.ownerId, teamUserIds },
+          // Multi-time: escopo por vagas.teamId (+ companies.teamId para
+          // vagas legadas). `createdById` não desempata entre times do mesmo
+          // dono, então saiu do predicado.
+          '("teamId" = :teamId OR "companyId" IN (SELECT id FROM companies WHERE "teamId" = :teamId))',
+          { teamId: team.id },
         )
         .execute();
     }
@@ -415,7 +515,7 @@ export class TeamsService {
     memberId: string,
     role: TeamRole,
   ): Promise<TeamMember> {
-    const team = await this.getOrCreateForUser(actor);
+    const team = await this.resolveActingTeam(actor);
 
     // Only OWNER can change roles — MANAGER is explicitly excluded
     const actorMember = await this.teamMembersRepository.findOne({
@@ -484,7 +584,7 @@ export class TeamsService {
     actor: User,
     dto: { name?: string; logoUrl?: string; cnpj?: string; bio?: string },
   ): Promise<Team> {
-    const team = await this.getOrCreateForUser(actor);
+    const team = await this.resolveActingTeam(actor);
 
     if (team.ownerId !== actor.id) {
       throw new ForbiddenException(
@@ -506,6 +606,8 @@ export class TeamsService {
    * can render owner names and pending email addresses in the same list.
    */
   async listMembers(user: User): Promise<TeamMember[]> {
+    // Mantém o getOrCreateForUser (compat primeira-visita das páginas
+    // consultoria) — a resolução interna já segue o activeContextTeamId.
     const team = await this.getOrCreateForUser(user);
 
     return this.teamMembersRepository

@@ -11,6 +11,7 @@ import {
   Index,
 } from 'typeorm';
 import { User } from '../users/user.entity';
+import { Team } from '../teams/team.entity';
 
 @Entity('companies')
 export class Company {
@@ -44,6 +45,22 @@ export class Company {
 
   @Column({ type: 'uuid' })
   ownerId: string;
+
+  /**
+   * Multi-time — o time (consultoria/equipe) dono da carteira à qual este
+   * cliente pertence. Escopo de listagem/visibilidade em contexto de time é
+   * SEMPRE por `teamId` (não por `ownerId`, que vazaria clientes entre os
+   * vários times de um mesmo dono ENTERPRISE). Null = cliente legado criado
+   * fora de contexto de time (visível só no contexto pessoal do owner).
+   * ON DELETE SET NULL: excluir um time não apaga a carteira.
+   */
+  @Index()
+  @ManyToOne(() => Team, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'teamId' })
+  team: Team | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  teamId: string | null;
 
   /**
    * Recruiters from the owner's team assigned to manage this client.

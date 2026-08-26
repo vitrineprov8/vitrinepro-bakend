@@ -36,11 +36,18 @@ lerna-debug.log*
 !.vscode/extensions.json
 
 # dotenv environment variable files
+# ATENÇÃO: qualquer arquivo de ambiente novo entra aqui. `.env-dev` e `env`
+# (secrets reais: DATABASE_URL com senha, JWT_SECRET, chaves Asaas/R2/OAuth)
+# ficaram fora da lista por um tempo e só não vazaram porque nunca foram
+# adicionados ao índice. O padrão `.env*` abaixo cobre variantes futuras.
 .env
+.env*
+env
 .env.development.local
 .env.test.local
 .env.production.local
 .env.local
+!.env.example
 
 # temp directory
 .temp

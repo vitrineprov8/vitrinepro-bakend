@@ -6,9 +6,11 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { User } from '../users/user.entity';
 import { Company } from '../companies/company.entity';
+import { Team } from '../teams/team.entity';
 
 export enum VagaStatus {
   DRAFT = 'DRAFT',
@@ -176,6 +178,22 @@ export class Vaga {
 
   @Column({ type: 'uuid', nullable: true })
   assignedToId: string | null;
+
+  /**
+   * Multi-time — o time dono da vaga, carimbado na criação a partir do
+   * contexto ativo (`activeContextTeamId`). É a ÚNICA forma de saber a que
+   * time uma vaga pertence quando ela não tem cliente: `createdById` não
+   * desempata, porque o mesmo dono ENTERPRISE pode ter N times e criar vagas
+   * em todos eles. Null = vaga de contexto pessoal.
+   * SET NULL na exclusão do time para preservar a vaga.
+   */
+  @Index()
+  @ManyToOne(() => Team, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'teamId' })
+  team: Team | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  teamId: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

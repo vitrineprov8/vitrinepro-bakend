@@ -14,9 +14,32 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { User } from '../users/user.entity';
 import { TeamsService } from './teams.service';
+import { CreateTeamDto } from './dto/create-team.dto';
 import { InviteMemberDto } from './dto/invite-member.dto';
 import { UpdateMemberRoleDto } from './dto/update-member-role.dto';
 import { UpdateTeamProfileDto } from './dto/update-team-profile.dto';
+
+/**
+ * Multi-time — criação EXPLÍCITA de time (sem o side-effect do GET /me/team).
+ * Controller separado porque o path plural `me/teams` não cabe sob o prefixo
+ * `me/team` do TeamsController.
+ */
+@Controller('me/teams')
+@UseGuards(JwtAuthGuard)
+export class TeamsCreateController {
+  constructor(private readonly teamsService: TeamsService) {}
+
+  /**
+   * Creates a new team owned by the authenticated user.
+   * 1º time: exige plano efetivo TEAM ou ENTERPRISE (PLAN_TIER_REQUIRED).
+   * 2º+ time: exige ENTERPRISE (ENTERPRISE_REQUIRED).
+   * Também ativa o contexto (activeContextTeamId) no novo time.
+   */
+  @Post()
+  create(@Request() req: { user: User }, @Body() dto: CreateTeamDto) {
+    return this.teamsService.createTeam(req.user, dto);
+  }
+}
 
 @Controller('me/team')
 @UseGuards(JwtAuthGuard)

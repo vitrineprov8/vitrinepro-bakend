@@ -1,4 +1,24 @@
-import { PlanTier } from '../users/user.entity';
+import { PlanStatus, PlanTier } from '../users/user.entity';
+
+/**
+ * Plano EFETIVO de um usuário — predicado único do backend (RN-PLAN-01):
+ * um plano pago só vale com `planStatus=ACTIVE` E `planExpiresAt` no futuro;
+ * qualquer outro estado (expirado, pendente, `planExpiresAt` null — o estado
+ * cosmético do bug B24) é tratado como FREE.
+ *
+ * Usar SEMPRE este helper em vez de replicar o predicado — as cópias em
+ * `plan-limit.guard.ts`, `plans.service.ts`, `cycle.util.ts` e
+ * `stats.service.ts` (MRR) são as 4 originais; novas checagens devem vir daqui.
+ */
+export function resolveEffectiveTier(
+  user: Pick<import('../users/user.entity').User, 'plan' | 'planStatus' | 'planExpiresAt'>,
+): PlanTier {
+  const active =
+    user.planStatus === PlanStatus.ACTIVE &&
+    user.planExpiresAt !== null &&
+    new Date(user.planExpiresAt) > new Date();
+  return active ? user.plan : PlanTier.FREE;
+}
 
 /**
  * Monthly vaga publish slots per plan.

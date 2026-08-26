@@ -32,7 +32,10 @@ export class Team {
 
   /**
    * The user who owns this team (the plan subscriber).
-   * One user → one team (enforced by unique constraint on ownerId).
+   * Multi-time: uma conta ENTERPRISE pode possuir VÁRIOS times (o unique de
+   * ownerId foi removido na migração 1753000000000); TEAM continua limitado a
+   * 1 pelo gate de criação em `TeamsService.createTeam`. O time "atuante" é
+   * sempre resolvido via `User.activeContextTeamId`.
    * Cascades on user deletion so no orphan team rows remain.
    */
   @Index()
@@ -40,7 +43,7 @@ export class Team {
   @JoinColumn({ name: 'ownerId' })
   owner: User;
 
-  @Column({ type: 'uuid', unique: true })
+  @Column({ type: 'uuid' })
   ownerId: string;
 
   @OneToMany(() => TeamMember, (member) => member.team)

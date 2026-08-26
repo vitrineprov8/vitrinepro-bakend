@@ -305,18 +305,24 @@ export class StatsService {
 
   // ── Consultoria (time de hunters) ────────────────────────────────────────
 
-  /** Resolve os IDs de vaga geridos pelo time (ou só pelo próprio ator, se não tiver time). */
-  private async resolveManagedVagaIds(actorId: string): Promise<{
+  /**
+   * Resolve os IDs de vaga geridos pelo TIME ATIVO do ator (contexto do
+   * switcher, via `getTeamContext`). Fallback: sem `activeContextTeamId`,
+   * resolve o único time do usuário (`getTeamForUser` — seguro nesse caso
+   * porque sem contexto ativo não há como preferir um time específico).
+   */
+  private async resolveManagedVagaIds(actor: User): Promise<{
     vagaIdsSubquery: SelectQueryBuilder<Vaga>;
     teamUserIds: string[];
   }> {
-    const team = await this.teamContextHelper.getTeamForUser(actorId);
+    const ctx = await this.teamContextHelper.getTeamContext(actor);
+    const team = ctx.team ?? (await this.teamContextHelper.getTeamForUser(actor.id));
     if (!team) {
       throw new BadRequestException(
         'Este painel é para times (plano TEAM/ENTERPRISE) — sua conta ainda não tem um time.',
       );
     }
-    const teamUserIds = await this.teamContextHelper.getTeamUserIds(team.ownerId);
+    const teamUserIds = await this.teamContextHelper.getTeamUserIdsForTeam(team.id);
 
     const vagaIdsSubquery = this.vagasRepository
       .createQueryBuilder('v')
@@ -327,8 +333,8 @@ export class StatsService {
   }
 
   /** `GET /stats/consultoria` — 5 KPIs + pipeline overview + feed de atividade (§04). */
-  async consultoriaDashboard(actorId: string): Promise<ConsultoriaDashboardStats> {
-    const { vagaIdsSubquery, teamUserIds } = await this.resolveManagedVagaIds(actorId);
+  async consultoriaDashboard(actor: User): Promise<ConsultoriaDashboardStats> {
+    const { vagaIdsSubquery, teamUserIds } = await this.resolveManagedVagaIds(actor);
     const monthStart = startOfMonth();
 
     const [vagasAtivas, candidatosEmProcesso, placementsNoMes, receitaRow, pipelineRaw, atividadeRaw] =
@@ -404,8 +410,8 @@ export class StatsService {
   }
 
   /** `GET /stats/consultoria/ganhos` — "Placements & Ganhos" do time. */
-  async consultoriaGanhos(actorId: string): Promise<ConsultoriaGanhosStats> {
-    const { teamUserIds } = await this.resolveManagedVagaIds(actorId);
+  async consultoriaGanhos(actor: User): Promise<ConsultoriaGanhosStats> {
+    const { teamUserIds } = await this.resolveManagedVagaIds(actor);
     const yearStart = startOfYear();
 
     const [aReceberRow, recebidoRow, placementsRow] = await Promise.all([

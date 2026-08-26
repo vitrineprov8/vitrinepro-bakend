@@ -433,17 +433,17 @@ export class VagaApplicationsService {
       );
     }
 
-    const teamUserIds = await this.teamContextHelper.getTeamUserIds(
-      ctx.quotaOwner.id,
-    );
-
     const vagaQb = this.vagasRepository
       .createQueryBuilder('vaga')
       .leftJoin('vaga.company', 'company')
       .select(['vaga.id', 'vaga.createdById'])
       .where(
-        '(company.ownerId = :ownerId OR vaga.createdById IN (:...teamUserIds))',
-        { ownerId: ctx.quotaOwner.id, teamUserIds },
+        // Multi-time: escopo por vaga.teamId (+ company.teamId para vagas
+        // legadas) — MESMO predicado de VagasService.listMine, mantidos em
+        // sincronia à mão. `createdById` não desempata entre times do mesmo
+        // dono, por isso saiu daqui.
+        '(vaga.teamId = :teamId OR company.teamId = :teamId)',
+        { teamId: ctx.team.id },
       );
     if (dto.companyId) {
       vagaQb.andWhere('vaga.companyId = :companyId', { companyId: dto.companyId });

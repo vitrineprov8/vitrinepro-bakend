@@ -2,7 +2,7 @@ import { Controller, Get, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
-import { UserRole } from '../users/user.entity';
+import { User, UserRole } from '../users/user.entity';
 import { StatsService } from './stats.service';
 
 @Controller()
@@ -43,18 +43,22 @@ export class StatsController {
     return this.statsService.candidatoDashboard(req.user.id);
   }
 
-  /** B12 — KPIs + pipeline overview + feed de atividade do time (§04). Requer time (TEAM/ENTERPRISE). */
+  /**
+   * B12 — KPIs + pipeline overview + feed de atividade do time (§04).
+   * Requer time (TEAM/ENTERPRISE). Passa o User inteiro: o dashboard segue o
+   * `activeContextTeamId` do switcher (multi-time).
+   */
   @Get('stats/consultoria')
   @UseGuards(JwtAuthGuard)
-  consultoriaDashboard(@Request() req: { user: { id: string } }) {
-    return this.statsService.consultoriaDashboard(req.user.id);
+  consultoriaDashboard(@Request() req: { user: User }) {
+    return this.statsService.consultoriaDashboard(req.user);
   }
 
   /** B12 — "Placements & Ganhos" do time (consultoria). */
   @Get('stats/consultoria/ganhos')
   @UseGuards(JwtAuthGuard)
-  consultoriaGanhos(@Request() req: { user: { id: string } }) {
-    return this.statsService.consultoriaGanhos(req.user.id);
+  consultoriaGanhos(@Request() req: { user: User }) {
+    return this.statsService.consultoriaGanhos(req.user);
   }
 
   /** B12 — painel admin (§06). */

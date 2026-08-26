@@ -567,15 +567,16 @@ export class PlacementsService {
       );
     }
 
-    const teamUserIds = await this.teamContextHelper.getTeamUserIds(ctx.quotaOwner.id);
-
     const vagaQb = this.vagasRepository
       .createQueryBuilder('vaga')
       .leftJoin('vaga.company', 'company')
       .select(['vaga.id'])
       .where(
-        '(company.ownerId = :ownerId OR vaga.createdById IN (:...teamUserIds))',
-        { ownerId: ctx.quotaOwner.id, teamUserIds },
+        // Multi-time: escopo por vaga.teamId (+ company.teamId para vagas
+        // legadas) — MESMO predicado de VagasService.listMine, mantidos em
+        // sincronia à mão.
+        '(vaga.teamId = :teamId OR company.teamId = :teamId)',
+        { teamId: ctx.team.id },
       );
     const vagaRows = await vagaQb.getMany();
     const vagaIds = vagaRows.map((v) => v.id);
