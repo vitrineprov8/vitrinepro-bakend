@@ -54,6 +54,7 @@ export class MailService {
     }
 
     try {
+      const replyTo = input.replyTo || process.env.EMAIL_REPLY_TO;
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -65,7 +66,7 @@ export class MailService {
           to: [input.to],
           subject: input.subject,
           html: input.html,
-          ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+          ...(replyTo ? { reply_to: replyTo } : {}),
         }),
       });
 

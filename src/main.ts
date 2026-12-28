@@ -23,6 +23,9 @@ async function bootstrap() {
       [
         'http://localhost:3000',
         'http://localhost:4321',
+        'https://www.fechavaga.com.br',
+        'https://fechavaga.com.br',
+        // Domínio antigo: manter enquanto o redirecionamento existir.
         'https://www.v8pro.com.br',
         'https://v8pro.com.br',
         process.env.FRONTEND_URL?.replace(/\/$/, ''),

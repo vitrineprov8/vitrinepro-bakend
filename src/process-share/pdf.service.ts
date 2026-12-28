@@ -32,7 +32,7 @@ export class PdfService {
         info: {
           Title: `Processo Seletivo — ${app.snapshotFullName}`,
           Author: 'VitrinePro',
-          Creator: 'VitrinePro v8pro.com.br',
+          Creator: 'VitrinePro fechavaga.com.br',
         },
       });
 
@@ -232,7 +232,7 @@ export class PdfService {
         .fillColor(COLOR_MUTED)
         .font('Helvetica')
         .text(
-          `Emitido em ${emittedDate} · VitrinePro · v8pro.com.br`,
+          `Emitido em ${emittedDate} · VitrinePro · fechavaga.com.br`,
           doc.page.margins.left,
           footerTextY,
           { align: 'left', width: pageWidth / 2 },
@@ -241,7 +241,7 @@ export class PdfService {
       if (activeLink) {
         const baseUrl =
           process.env.PUBLIC_BASE_URL?.replace(/\/$/, '') ??
-          'https://v8pro.com.br';
+          'https://www.fechavaga.com.br';
         const publicUrl = `${baseUrl}/processo/${activeLink.token}`;
         doc
           .fontSize(8)

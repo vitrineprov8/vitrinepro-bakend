@@ -35,7 +35,7 @@ export class SeoService {
     private configService: ConfigService,
   ) {
     this.indexNowKey = this.configService.get<string>('INDEXNOW_KEY');
-    this.siteUrl = this.configService.get<string>('PUBLIC_SITE_URL') ?? 'https://v8pro.com.br';
+    this.siteUrl = this.configService.get<string>('PUBLIC_SITE_URL') ?? 'https://www.fechavaga.com.br';
   }
 
   /**

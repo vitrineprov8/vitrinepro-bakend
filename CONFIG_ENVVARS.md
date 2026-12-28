@@ -35,11 +35,11 @@ LINKEDIN_CALLBACK_URL=http://localhost:3000/auth/linkedin/callback
 FRONTEND_URL=http://localhost:4321
 ```
 
-### Producción (v8pro.com.br)
+### Producción (fechavaga.com.br)
 ```
-GOOGLE_CALLBACK_URL=https://www.v8pro.com.br/auth/google/callback
-LINKEDIN_CALLBACK_URL=https://www.v8pro.com.br/auth/linkedin/callback
-FRONTEND_URL=https://www.v8pro.com.br
+GOOGLE_CALLBACK_URL=https://www.fechavaga.com.br/auth/google/callback
+LINKEDIN_CALLBACK_URL=https://www.fechavaga.com.br/auth/linkedin/callback
+FRONTEND_URL=https://www.fechavaga.com.br
 ```
 
 ---
