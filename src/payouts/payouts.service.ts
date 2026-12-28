@@ -281,7 +281,7 @@ export class PayoutsService {
         value: Number(payout.amount),
         pixAddressKey: pixKey,
         pixAddressKeyType: pixKeyType,
-        description: `Comissão de indicação${payout.placement?.vaga?.title ? ` — ${payout.placement.vaga.title}` : ''} — VitrinePro`,
+        description: `Comissão de indicação${payout.placement?.vaga?.title ? ` — ${payout.placement.vaga.title}` : ''} — FechaVaga`,
       });
 
       payout.asaasTransferId = transfer.id;

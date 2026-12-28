@@ -183,7 +183,7 @@ export class InvoicesService {
       billingType: dto.billingType,
       value: Number(invoice.amount),
       dueDate: dueDateStr,
-      description: `VitrinePro - Fee de contratação${vagaTitle ? ` — ${vagaTitle}` : ''}`,
+      description: `FechaVaga - Fee de contratação${vagaTitle ? ` — ${vagaTitle}` : ''}`,
       externalReference: invoice.id,
       remoteIp,
       ...(dto.billingType === InvoiceBillingType.CREDIT_CARD && dto.creditCard

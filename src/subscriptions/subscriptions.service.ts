@@ -155,7 +155,7 @@ export class SubscriptionsService {
         billingType: dto.billingType,
         value: totalBRL,
         dueDate: dueDateStr,
-        description: `VitrinePro - Plano ${PLAN_NAMES[dto.plan]}`,
+        description: `FechaVaga - Plano ${PLAN_NAMES[dto.plan]}`,
         externalReference: saved.id,
         remoteIp,
         ...(dto.billingType === AsaasBillingType.CREDIT_CARD && dto.creditCard

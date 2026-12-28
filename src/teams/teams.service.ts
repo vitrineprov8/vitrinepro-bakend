@@ -327,7 +327,7 @@ export class TeamsService {
       title: 'Convite para time',
       message: `${inviterName} convidou você para o time "${team.name}".`,
       // `/app/escolher-perfil` (link antigo) é a tela "Como você quer usar o
-      // VitrinePro?" — pede para escolher persona, nada a ver com o convite, e
+      // FechaVaga?" — pede para escolher persona, nada a ver com o convite, e
       // não dá nenhuma forma de aceitá-lo. `/app` cai no workspace da pessoa,
       // onde o WorkspaceSwitcher mostra os convites pendentes com aceitar/recusar.
       link: '/app',

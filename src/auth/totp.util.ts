@@ -168,7 +168,7 @@ export function verifyTotp(
 export function buildOtpauthUri(
   secretBase32: string,
   account: string,
-  issuer = 'VitrinePro',
+  issuer = 'FechaVaga',
 ): string {
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(account)}`;
   const params = new URLSearchParams({

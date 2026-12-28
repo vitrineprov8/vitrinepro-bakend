@@ -36,7 +36,7 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly apiKey = process.env.RESEND_API_KEY;
   private readonly from =
-    process.env.MAIL_FROM || 'VitrinePro <onboarding@resend.dev>';
+    process.env.MAIL_FROM || 'FechaVaga <onboarding@resend.dev>';
   private readonly frontendUrl = (
     process.env.FRONTEND_URL || 'http://localhost:4321'
   ).replace(/\/$/, '');

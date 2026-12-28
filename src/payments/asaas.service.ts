@@ -164,7 +164,7 @@ export class AsaasService {
       pixAddressKey: input.pixAddressKey,
       pixAddressKeyType: input.pixAddressKeyType,
       scheduleDate: null,
-      description: input.description ?? 'Comissão de indicação — VitrinePro',
+      description: input.description ?? 'Comissão de indicação — FechaVaga',
     });
   }
 

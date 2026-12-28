@@ -20,7 +20,7 @@ export enum ConsentStatus {
 /**
  * B3 — Private talent pool of a hunter ("candidato fantasma").
  *
- * A hunter builds a CRM of candidates that may not have a VitrinePro account.
+ * A hunter builds a CRM of candidates that may not have a FechaVaga account.
  * Before submitting a candidate to a vaga the hunter must obtain LGPD consent
  * via an e-mailed token (consentStatus === GRANTED). E-mail delivery is still
  * a stub (gap B14).
@@ -71,7 +71,7 @@ export class HunterCandidate {
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 
-  /** If the ghost candidate is later matched to a real VitrinePro user. */
+  /** If the ghost candidate is later matched to a real FechaVaga user. */
   @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'linkedUserId' })
   linkedUser: User | null;

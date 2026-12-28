@@ -5,11 +5,13 @@ import { VagaApplication } from '../vaga-applications/vaga-application.entity';
 import { ProcessShareLink } from './process-share-link.entity';
 
 // Brand colours (matches dashboard CSS primary tokens)
-const COLOR_PRIMARY = '#5B4FCF';   // VitrinePro purple
+const COLOR_PRIMARY = '#5B4FCF';   // FechaVaga purple
 const COLOR_TEXT = '#1A1A2E';
 const COLOR_MUTED = '#6B7280';
 const COLOR_DIVIDER = '#E5E7EB';
 const COLOR_ACCENT = '#10B981';    // green — used for score highlight
+const COLOR_LOGO_INK = '#0B1A29';
+const COLOR_LOGO_GREEN = '#099A67';
 
 @Injectable()
 export class PdfService {
@@ -31,8 +33,8 @@ export class PdfService {
         margins: { top: 50, bottom: 50, left: 50, right: 50 },
         info: {
           Title: `Processo Seletivo — ${app.snapshotFullName}`,
-          Author: 'VitrinePro',
-          Creator: 'VitrinePro fechavaga.com.br',
+          Author: 'FechaVaga',
+          Creator: 'FechaVaga fechavaga.com.br',
         },
       });
 
@@ -47,9 +49,11 @@ export class PdfService {
       // ── Header ────────────────────────────────────────────────────────────
       doc
         .fontSize(22)
-        .fillColor(COLOR_PRIMARY)
+        .fillColor(COLOR_LOGO_INK)
         .font('Helvetica-Bold')
-        .text('VitrinePro', doc.page.margins.left, 50, { continued: false });
+        .text('Fecha', doc.page.margins.left, 50, { continued: true })
+        .fillColor(COLOR_LOGO_GREEN)
+        .text('Vaga', { continued: false });
 
       doc
         .fontSize(11)
@@ -232,7 +236,7 @@ export class PdfService {
         .fillColor(COLOR_MUTED)
         .font('Helvetica')
         .text(
-          `Emitido em ${emittedDate} · VitrinePro · fechavaga.com.br`,
+          `Emitido em ${emittedDate} · FechaVaga · fechavaga.com.br`,
           doc.page.margins.left,
           footerTextY,
           { align: 'left', width: pageWidth / 2 },

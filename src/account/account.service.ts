@@ -169,7 +169,7 @@ export class AccountService {
     return {
       exportadoEm: new Date().toISOString(),
       aviso:
-        'Exportação de boa-fé dos principais dados vinculados à sua conta na VitrinePro (LGPD art. 18). ' +
+        'Exportação de boa-fé dos principais dados vinculados à sua conta na FechaVaga (LGPD art. 18). ' +
         'Registros de auditoria administrativa e dados de terceiros (ex.: outra parte de uma candidatura) não são incluídos.',
       perfil: {
         id: user.id,
