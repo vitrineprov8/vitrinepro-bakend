@@ -9,9 +9,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Subscription, SubscriptionStatus, AsaasBillingType } from './subscription.entity';
 import { User, PlanTier, PlanStatus } from '../users/user.entity';
-import { CouponsService } from '../coupons/coupons.service';
+import { COUPON_REJECTION_MESSAGE, CouponsService } from '../coupons/coupons.service';
 import { DiscountType } from '../coupons/coupon.entity';
-import { PLAN_PRICES_BRL, PLAN_NAMES } from '../plans/plan-limits';
+import { PLAN_PRICES_BRL, PLAN_NAMES, resolveEffectiveTier } from '../plans/plan-limits';
 import { CheckoutDto } from './dto/checkout.dto';
 import { AsaasService } from '../payments/asaas.service';
 
@@ -20,6 +20,7 @@ export interface CheckoutResult {
   priceBRL: number;
   discountBRL: number;
   totalBRL: number;
+  durationDays?: number;
   couponValid: boolean;
   couponId?: string;
   billingType: AsaasBillingType | null;
@@ -80,18 +81,21 @@ export class SubscriptionsService {
     let couponCode: string | null = null;
 
     if (dto.couponCode) {
-      const validation = await this.couponsService.validate(dto.couponCode, userId);
-      if (validation.valid && validation.coupon) {
-        couponValid = true;
-        couponId = validation.coupon.id;
-        couponCode = dto.couponCode;
-        if (validation.discountType === DiscountType.PERCENT) {
-          discountBRL =
-            Math.round((priceBRL * (validation.discountValue ?? 0)) / 100 * 100) / 100;
-        } else {
-          discountBRL = Math.min(validation.discountValue ?? 0, priceBRL);
-        }
+      const validation = await this.couponsService.validate(dto.couponCode, userId, dto.plan);
+      // Recusa em vez de seguir sem desconto: senao o usuario seria cobrado
+      // pelo valor cheio achando que o cupom foi aplicado.
+      if (!validation.valid) {
+        throw new BadRequestException(COUPON_REJECTION_MESSAGE[validation.reason]);
       }
+      const { coupon } = validation;
+      const value = Number(coupon.discountValue);
+      couponValid = true;
+      couponId = coupon.id;
+      couponCode = coupon.code;
+      discountBRL =
+        coupon.discountType === DiscountType.PERCENT
+          ? Math.min(Math.round(priceBRL * value) / 100, priceBRL)
+          : Math.min(value, priceBRL);
     }
 
     const totalBRL = Math.max(0, priceBRL - discountBRL);
@@ -101,6 +105,27 @@ export class SubscriptionsService {
     user.billingPostalCode = dto.postalCode;
     user.billingAddressNumber = dto.addressNumber;
     await this.usersRepository.save(user);
+
+    // Cupom de 100% - nada a cobrar na Asaas, ativa direto.
+    if (totalBRL <= 0 && couponCode) {
+      const { subscription: free, durationDays } = await this.activateWithFreeCoupon(
+        userId,
+        dto.plan,
+        couponCode,
+        priceBRL,
+      );
+      return {
+        subscriptionId: free.id,
+        priceBRL,
+        discountBRL,
+        totalBRL,
+        durationDays,
+        couponValid,
+        ...(couponId ? { couponId } : {}),
+        billingType: null,
+        status: SubscriptionStatus.ACTIVE,
+      };
+    }
 
     const subscription = this.subscriptionsRepository.create({
       userId,
@@ -112,21 +137,6 @@ export class SubscriptionsService {
       billingType: dto.billingType,
     });
     const saved = await this.subscriptionsRepository.save(subscription);
-
-    // Cupom de 100% - nada a cobrar na Asaas, ativa direto.
-    if (totalBRL <= 0) {
-      await this.activateSubscriptionRecord(saved, user, couponId, couponCode);
-      return {
-        subscriptionId: saved.id,
-        priceBRL,
-        discountBRL,
-        totalBRL,
-        couponValid,
-        ...(couponId ? { couponId } : {}),
-        billingType: null,
-        status: SubscriptionStatus.ACTIVE,
-      };
-    }
 
     try {
       const customerId = await this.asaasService.getOrCreateCustomer(
@@ -251,19 +261,81 @@ export class SubscriptionsService {
       return;
     }
 
-    let couponId: string | undefined;
-    if (subscription.couponCode) {
-      const validation = await this.couponsService.validate(
-        subscription.couponCode,
-        user.id,
-      );
-      if (validation.valid && validation.coupon) couponId = validation.coupon.id;
-    }
+    // O desconto ja foi concedido no checkout: registra o uso mesmo que o cupom
+    // tenha expirado ou esgotado enquanto o Pix/boleto aguardava pagamento.
+    const couponId = subscription.couponCode
+      ? (await this.couponsService.findByCode(subscription.couponCode))?.id
+      : undefined;
 
     await this.activateSubscriptionRecord(subscription, user, couponId, subscription.couponCode);
   }
 
-  /** Ativa a assinatura + atualiza plano do usuario. Compartilhado entre checkout (100% off / cartao sincrono) e webhook. */
+  /**
+   * Ativacao sem cobranca. Resgate, assinatura e plano ficam na mesma
+   * transacao: ou tudo acontece, ou nada - um resgate recusado nunca deixa
+   * plano liberado.
+   */
+  private activateWithFreeCoupon(
+    userId: string,
+    plan: PlanTier,
+    couponCode: string,
+    priceBRL: number,
+  ): Promise<{ subscription: Subscription; durationDays: number }> {
+    return this.subscriptionsRepository.manager.transaction(async (manager) => {
+      const user = await manager.findOneOrFail(User, {
+        where: { id: userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      // Sem isto, dias restantes de um plano barato virariam dias do plano do
+      // cupom (ou o cupom rebaixaria um plano maior ja pago).
+      const currentTier = resolveEffectiveTier(user);
+      if (currentTier !== PlanTier.FREE && currentTier !== plan) {
+        throw new BadRequestException(
+          `Você já tem o plano ${PLAN_NAMES[currentTier]} ativo. Use este cupom quando ele terminar.`,
+        );
+      }
+
+      const now = new Date();
+      const subscription = await manager.save(
+        manager.create(Subscription, {
+          userId,
+          plan,
+          status: SubscriptionStatus.ACTIVE,
+          priceBRL,
+          couponCode,
+          discountApplied: priceBRL,
+          billingType: null,
+          startsAt: now,
+        }),
+      );
+      const coupon = await this.couponsService.redeem(
+        manager,
+        couponCode,
+        userId,
+        plan,
+        subscription.id,
+      );
+
+      const durationDays = coupon.durationDays ?? 30;
+      const durationMs = durationDays * 24 * 60 * 60 * 1000;
+      subscription.endsAt = new Date(now.getTime() + durationMs);
+      await manager.save(subscription);
+
+      const base =
+        currentTier === plan && user.planExpiresAt
+          ? new Date(user.planExpiresAt).getTime()
+          : now.getTime();
+      await manager.update(User, userId, {
+        plan,
+        planStatus: PlanStatus.ACTIVE,
+        planExpiresAt: new Date(base + durationMs),
+      });
+      return { subscription, durationDays };
+    });
+  }
+
+  /** Ativa a assinatura paga + atualiza plano do usuario. Compartilhado entre checkout (cartao sincrono) e webhook. */
   private async activateSubscriptionRecord(
     subscription: Subscription,
     user: User,

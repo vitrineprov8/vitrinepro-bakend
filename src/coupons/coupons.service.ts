@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository } from 'typeorm';
+import { EntityManager, Not, Repository } from 'typeorm';
 import { Coupon, DiscountType } from './coupon.entity';
 import { CouponRedemption, RedemptionStatus } from './coupon-redemption.entity';
 import { User, PlanTier, PlanStatus } from '../users/user.entity';
@@ -14,6 +14,15 @@ import { AdminAuditAction } from '../admin-audit-log/admin-audit-log.entity';
 import { CreateCouponCampaignDto } from './dto/create-coupon-campaign.dto';
 import { UpdateCouponCampaignDto } from './dto/update-coupon-campaign.dto';
 import { paginate, PaginatedResult } from '../common/paginate.helper';
+import { PLAN_PRICES_BRL } from '../plans/plan-limits';
+
+export type CouponRejection = 'INVALID' | 'WRONG_PLAN' | 'ALREADY_USED';
+
+export const COUPON_REJECTION_MESSAGE: Record<CouponRejection, string> = {
+  INVALID: 'Cupom inválido ou expirado.',
+  WRONG_PLAN: 'Este cupom não é válido para o plano escolhido.',
+  ALREADY_USED: 'Você já utilizou este cupom.',
+};
 
 @Injectable()
 export class CouponsService {
@@ -104,53 +113,94 @@ export class CouponsService {
   }
 
   /**
-   * Validates a coupon code for checkout use.
-   * Returns coupon details if valid; throws NotFoundException if not found or inactive.
-   * Prevents self-use when requestingUserId is provided.
+   * Regras de uso do cupom, num lugar só: a pré-validação da tela e o resgate
+   * definitivo (dentro da transação) precisam chegar sempre à mesma resposta.
    */
+  private async rejectionReason(
+    coupon: Coupon | null,
+    redemptions: Repository<CouponRedemption>,
+    userId?: string,
+    plan?: PlanTier,
+  ): Promise<CouponRejection | null> {
+    if (!coupon || !coupon.isActive) return 'INVALID';
+
+    // A5 — janela de validade e limite de usos (null = sem restrição).
+    const now = new Date();
+    if (coupon.validFrom && coupon.validFrom > now) return 'INVALID';
+    if (coupon.validUntil && coupon.validUntil < now) return 'INVALID';
+    if (coupon.usageLimit != null && coupon.usageCount >= coupon.usageLimit) {
+      return 'INVALID';
+    }
+    if (coupon.plan && plan && coupon.plan !== plan) return 'WRONG_PLAN';
+
+    if (userId) {
+      // Ninguém usa o próprio cupom de indicação, nem o mesmo cupom duas vezes.
+      if (coupon.ownerId === userId) return 'INVALID';
+      const used = await redemptions.exists({
+        where: { couponId: coupon.id, redeemedById: userId },
+      });
+      if (used) return 'ALREADY_USED';
+    }
+    return null;
+  }
+
+  /** Pré-valida um cupom. Não reserva nada: o resgate real é `redeem()`. */
   async validate(
     code: string,
     requestingUserId?: string,
-  ): Promise<{
-    valid: boolean;
-    coupon?: Coupon;
-    discountType?: DiscountType;
-    discountValue?: number;
-    ownerId?: string | null;
-  }> {
-    const coupon = await this.couponsRepository.findOne({
-      where: { code },
-      select: [
-        'id', 'code', 'ownerId', 'discountType', 'discountValue', 'isActive',
-        'validFrom', 'validUntil', 'usageLimit', 'usageCount',
-      ],
-    });
-
-    if (!coupon || !coupon.isActive) {
-      return { valid: false };
-    }
-
-    // A5 — cupons de campanha podem ter janela de validade e limite de usos
-    // (cupons de referral não usam esses campos, ficam null = sem restrição).
-    const now = new Date();
-    if (coupon.validFrom && coupon.validFrom > now) return { valid: false };
-    if (coupon.validUntil && coupon.validUntil < now) return { valid: false };
-    if (coupon.usageLimit != null && coupon.usageCount >= coupon.usageLimit) {
-      return { valid: false };
-    }
-
-    // Prevent self-use of own referral coupon
-    if (requestingUserId && coupon.ownerId === requestingUserId) {
-      return { valid: false };
-    }
-
-    return {
-      valid: true,
+    plan?: PlanTier,
+  ): Promise<
+    | { valid: true; coupon: Coupon }
+    | { valid: false; reason: CouponRejection; coupon?: undefined }
+  > {
+    const coupon = await this.findByCode(code);
+    const reason = await this.rejectionReason(
       coupon,
-      discountType: coupon.discountType,
-      discountValue: coupon.discountValue,
-      ownerId: coupon.ownerId,
-    };
+      this.redemptionsRepository,
+      requestingUserId,
+      plan,
+    );
+    if (reason || !coupon) return { valid: false, reason: reason ?? 'INVALID' };
+    return { valid: true, coupon };
+  }
+
+  findByCode(code: string): Promise<Coupon | null> {
+    return this.couponsRepository.findOne({
+      where: { code: code.trim().toUpperCase() },
+    });
+  }
+
+  /**
+   * Resgate atômico de um cupom que zera o total. Trava a linha do cupom até o
+   * fim da transação do chamador: requisições simultâneas não conseguem furar o
+   * limite de usos nem resgatar duas vezes para a mesma conta.
+   */
+  async redeem(
+    manager: EntityManager,
+    code: string,
+    userId: string,
+    plan: PlanTier,
+    subscriptionId: string,
+  ): Promise<Coupon> {
+    const coupon = await manager.findOne(Coupon, {
+      where: { code: code.trim().toUpperCase() },
+      lock: { mode: 'pessimistic_write' },
+    });
+    const redemptions = manager.getRepository(CouponRedemption);
+    const reason = await this.rejectionReason(coupon, redemptions, userId, plan);
+    if (reason || !coupon) {
+      throw new BadRequestException(COUPON_REJECTION_MESSAGE[reason ?? 'INVALID']);
+    }
+
+    await redemptions.insert({
+      couponId: coupon.id,
+      redeemedById: userId,
+      subscriptionId,
+      status: RedemptionStatus.PENDING_VALIDATION,
+      bonusGranted: false,
+    });
+    await manager.increment(Coupon, { id: coupon.id }, 'usageCount', 1);
+    return coupon;
   }
 
   /**
@@ -208,6 +258,8 @@ export class CouponsService {
       .addSelect(['owner.id', 'owner.firstName', 'owner.lastName', 'owner.email'])
       .addSelect(['redeemedBy.id', 'redeemedBy.firstName', 'redeemedBy.lastName', 'redeemedBy.email'])
       .where('redemption.status = :status', { status: RedemptionStatus.PENDING_VALIDATION })
+      // Cupom de campanha não tem dono a premiar — não há nada pra validar.
+      .andWhere('coupon.ownerId IS NOT NULL')
       .orderBy('redemption.createdAt', 'ASC')
       .getMany();
   }
@@ -271,27 +323,6 @@ export class CouponsService {
     return redemption;
   }
 
-  /**
-   * Returns all active promotional coupons that are not owned by any user
-   * (i.e. admin-created campaigns). Only exposes code, discountType and
-   * discountValue — no ownership or redemption data is leaked.
-   */
-  async listPublicActive(): Promise<
-    Array<{ code: string; discountType: DiscountType; discountValue: number }>
-  > {
-    const coupons = await this.couponsRepository.find({
-      where: { isActive: true, ownerId: IsNull() },
-      select: ['code', 'discountType', 'discountValue'],
-      order: { createdAt: 'ASC' },
-    });
-
-    return coupons.map(({ code, discountType, discountValue }) => ({
-      code,
-      discountType,
-      discountValue,
-    }));
-  }
-
   /** Rejects a redemption — no bonus granted */
   async rejectRedemption(
     redemptionId: string,
@@ -339,6 +370,38 @@ export class CouponsService {
     return paginate(qb, page, limit);
   }
 
+  /**
+   * Um cupom que zera o total entrega plano pago sem cobrança, então precisa
+   * dizer qual plano e quantas pessoas. Sem isso, um código vazado libera
+   * Enterprise para qualquer um.
+   */
+  private assertCampaignRules(
+    c: Pick<Coupon, 'discountType' | 'discountValue' | 'plan' | 'usageLimit' | 'durationDays' | 'validFrom' | 'validUntil'>,
+  ): void {
+    // Colunas `numeric` chegam do Postgres como string.
+    const value = Number(c.discountValue);
+    if (c.discountType === DiscountType.PERCENT && value > 100) {
+      throw new BadRequestException('O desconto percentual não pode passar de 100%.');
+    }
+    if (c.validFrom && c.validUntil && c.validFrom > c.validUntil) {
+      throw new BadRequestException('A data de início não pode ser depois da data de término.');
+    }
+
+    const lowestPrice = PLAN_PRICES_BRL[c.plan ?? PlanTier.RECRUITER];
+    const isFree =
+      c.discountType === DiscountType.PERCENT ? value >= 100 : value >= lowestPrice;
+
+    if (isFree && !c.plan) {
+      throw new BadRequestException('Cupom que zera o valor precisa ter um plano definido.');
+    }
+    if (isFree && c.usageLimit == null) {
+      throw new BadRequestException('Cupom que zera o valor precisa ter um limite de usos.');
+    }
+    if (!isFree && c.durationDays != null) {
+      throw new BadRequestException('A duração só pode ser definida em cupom que zera o valor.');
+    }
+  }
+
   private async assertCodeAvailable(code: string, excludeId?: string): Promise<void> {
     const existing = await this.couponsRepository.findOne({
       where: excludeId ? { code, id: Not(excludeId) } : { code },
@@ -353,10 +416,6 @@ export class CouponsService {
     const code = dto.code.toUpperCase();
     await this.assertCodeAvailable(code);
 
-    if (dto.validFrom && dto.validUntil && new Date(dto.validFrom) > new Date(dto.validUntil)) {
-      throw new BadRequestException('A data de início não pode ser depois da data de término.');
-    }
-
     const coupon = this.couponsRepository.create({
       code,
       ownerId: null,
@@ -367,7 +426,10 @@ export class CouponsService {
       validUntil: dto.validUntil ? new Date(dto.validUntil) : null,
       usageLimit: dto.usageLimit ?? null,
       usageCount: 0,
+      plan: dto.plan ?? null,
+      durationDays: dto.durationDays ?? null,
     });
+    this.assertCampaignRules(coupon);
     const saved = await this.couponsRepository.save(coupon);
 
     void this.adminAuditLogService.record({
@@ -375,7 +437,10 @@ export class CouponsService {
       action: AdminAuditAction.COUPON_CAMPAIGN_CREATE,
       targetType: 'Coupon',
       targetId: saved.id,
-      payloadAfter: { code: saved.code, discountType: saved.discountType, discountValue: saved.discountValue },
+      payloadAfter: {
+        code: saved.code, discountType: saved.discountType, discountValue: saved.discountValue,
+        usageLimit: saved.usageLimit, plan: saved.plan, durationDays: saved.durationDays,
+      },
     });
 
     return saved;
@@ -396,6 +461,7 @@ export class CouponsService {
     const before = {
       code: coupon.code, discountType: coupon.discountType, discountValue: coupon.discountValue,
       validFrom: coupon.validFrom, validUntil: coupon.validUntil, usageLimit: coupon.usageLimit,
+      plan: coupon.plan, durationDays: coupon.durationDays,
     };
 
     if (dto.code) {
@@ -409,9 +475,10 @@ export class CouponsService {
     if (dto.validUntil !== undefined) coupon.validUntil = dto.validUntil ? new Date(dto.validUntil) : null;
     if (dto.usageLimit !== undefined) coupon.usageLimit = dto.usageLimit ?? null;
 
-    if (coupon.validFrom && coupon.validUntil && coupon.validFrom > coupon.validUntil) {
-      throw new BadRequestException('A data de início não pode ser depois da data de término.');
-    }
+    if (dto.plan !== undefined) coupon.plan = dto.plan ?? null;
+    if (dto.durationDays !== undefined) coupon.durationDays = dto.durationDays ?? null;
+
+    this.assertCampaignRules(coupon);
 
     const saved = await this.couponsRepository.save(coupon);
 
@@ -424,6 +491,7 @@ export class CouponsService {
       payloadAfter: {
         code: saved.code, discountType: saved.discountType, discountValue: saved.discountValue,
         validFrom: saved.validFrom, validUntil: saved.validUntil, usageLimit: saved.usageLimit,
+        plan: saved.plan, durationDays: saved.durationDays,
       },
     });
 

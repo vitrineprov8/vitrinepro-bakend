@@ -9,13 +9,14 @@ import {
   Request,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt-auth.guard';
 import { UserRole } from '../users/user.entity';
-import { CouponsService } from './coupons.service';
-import { CreateCouponCampaignDto } from './dto/create-coupon-campaign.dto';
+import { COUPON_REJECTION_MESSAGE, CouponsService } from './coupons.service';
+import { COUPON_PLANS, CreateCouponCampaignDto } from './dto/create-coupon-campaign.dto';
 import { UpdateCouponCampaignDto } from './dto/update-coupon-campaign.dto';
 
 @Controller()
@@ -37,27 +38,31 @@ export class CouponsController {
   }
 
   /**
-   * Public endpoint — no authentication required.
-   * Returns active promotional coupons (ownerId IS NULL) so the frontend can
-   * display campaign banners (e.g. "Use FREE50 for 50% off").
-   * Only code, discountType and discountValue are exposed.
-   */
-  @Get('coupons/public/active')
-  listPublicActive() {
-    return this.couponsService.listPublicActive();
-  }
-
-  /**
-   * Publicly validates a coupon code.
-   * Uses OptionalJwtAuthGuard to detect self-use (user using their own referral code).
+   * Pré-valida um cupom na tela de checkout. Devolve só o necessário pra
+   * calcular o desconto (nunca dono, limite ou contagem de usos) e tem throttle
+   * próprio, porque é o alvo natural de quem tenta adivinhar códigos.
    */
   @Get('coupons/:code/validate')
   @UseGuards(OptionalJwtAuthGuard)
-  validateCode(
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async validateCode(
     @Param('code') code: string,
     @Request() req: { user?: { id: string } },
+    @Query('plan') plan?: string,
   ) {
-    return this.couponsService.validate(code, req.user?.id);
+    const tier = COUPON_PLANS.find((p) => p === plan);
+    const result = await this.couponsService.validate(code, req.user?.id, tier);
+    if (!result.valid) {
+      return { valid: false, message: COUPON_REJECTION_MESSAGE[result.reason] };
+    }
+    const { discountType, discountValue, plan: couponPlan, durationDays } = result.coupon;
+    return {
+      valid: true,
+      discountType,
+      discountValue: Number(discountValue),
+      plan: couponPlan,
+      durationDays,
+    };
   }
 
   /** Admin: lists all pending redemptions awaiting validation */

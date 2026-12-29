@@ -7,7 +7,7 @@ import {
   JoinColumn,
   Index,
 } from 'typeorm';
-import { User } from '../users/user.entity';
+import { User, PlanTier } from '../users/user.entity';
 
 export enum DiscountType {
   PERCENT = 'PERCENT',
@@ -56,6 +56,14 @@ export class Coupon {
 
   @Column({ type: 'int', default: 0 })
   usageCount: number;
+
+  /** Único plano em que o cupom vale. Null = todos os planos pagos. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  plan: PlanTier | null;
+
+  /** Dias de acesso concedidos por um cupom que zera o total. Null = 30. */
+  @Column({ type: 'int', nullable: true })
+  durationDays: number | null;
 
   @CreateDateColumn()
   createdAt: Date;
