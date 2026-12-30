@@ -14,15 +14,20 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ProfileService } from './profile.service';
+import { CompanySetupService } from './company-setup.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { SetActiveContextDto } from './dto/set-active-context.dto';
 import { PublicListQueryDto } from './dto/public-list-query.dto';
 import { ActivatePersonaDto } from './dto/activate-persona.dto';
+import { SetupCompanyDto } from './dto/setup-company.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 @Controller('profile')
 export class ProfileController {
-  constructor(private readonly profileService: ProfileService) {}
+  constructor(
+    private readonly profileService: ProfileService,
+    private readonly companySetupService: CompanySetupService,
+  ) {}
 
   @Get('me')
   @UseGuards(JwtAuthGuard)
@@ -87,6 +92,23 @@ export class ProfileController {
   @UseGuards(JwtAuthGuard)
   activatePersona(@Request() req, @Body() dto: ActivatePersonaDto) {
     return this.profileService.activatePersona(req.user.id, dto.persona);
+  }
+
+  /**
+   * Conclusão do cadastro como empresa via Google/LinkedIn. O GET diz se a
+   * conta ainda pode virar empresa (e por que não); o POST converte. Regras em
+   * `CompanySetupService`.
+   */
+  @Get('me/company-setup')
+  @UseGuards(JwtAuthGuard)
+  getCompanySetup(@Request() req) {
+    return this.companySetupService.getStatus(req.user.id);
+  }
+
+  @Post('me/company-setup')
+  @UseGuards(JwtAuthGuard)
+  setupCompany(@Request() req, @Body() dto: SetupCompanyDto) {
+    return this.companySetupService.setup(req.user.id, dto);
   }
 
   /**

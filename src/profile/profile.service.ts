@@ -84,7 +84,8 @@ export class ProfileService {
    * B1 — Ativa uma persona adicional (CANDIDATO/HUNTER) na conta.
    *
    * Idempotente: se já ativa, apenas retorna o usuário sem alterar nada.
-   * EMPRESA é bloqueada aqui — só é atribuída no registro (`isCompany=true`);
+   * EMPRESA é bloqueada aqui — só é atribuída no registro (`isCompany=true`)
+   * ou, no cadastro por Google/LinkedIn, pelo `CompanySetupService`;
    * contas empresa não acumulam CANDIDATO/HUNTER por esta rota.
    */
   async activatePersona(userId: string, persona: UserPersona): Promise<Partial<User>> {
