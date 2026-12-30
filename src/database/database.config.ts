@@ -29,6 +29,8 @@ import { NotificationPreference } from '../notifications/notification-preference
 import { Payout } from '../payouts/payout.entity';
 import { Invoice } from '../invoices/invoice.entity';
 import { UserSession } from '../auth/user-session.entity';
+import { ExternalVaga } from '../external-vagas/external-vaga.entity';
+import { ExternalVagaRegion } from '../external-vagas/external-vaga-region.entity';
 
 export const databaseConfig: TypeOrmModuleOptions = {
   type: 'postgres',
@@ -67,6 +69,8 @@ export const databaseConfig: TypeOrmModuleOptions = {
     Payout,
     Invoice,
     UserSession,
+    ExternalVaga,
+    ExternalVagaRegion,
   ],
   synchronize: process.env.NODE_ENV !== 'production',
   logging: process.env.NODE_ENV !== 'production',

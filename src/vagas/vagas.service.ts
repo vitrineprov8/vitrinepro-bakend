@@ -31,6 +31,7 @@ import { ListVagasDto } from './dto/list-vagas.dto';
 import { RadarQueryDto } from './dto/radar-query.dto';
 import { paginate, PaginatedResult } from '../common/paginate.helper';
 import { InvoicesService } from '../invoices/invoices.service';
+import { ExternalVagasService } from '../external-vagas/external-vagas.service';
 
 type VagaWithCount = Vaga & {
   applicationsCount: number;
@@ -64,6 +65,7 @@ export class VagasService {
     private mailService: MailService,
     private adminAuditLogService: AdminAuditLogService,
     private invoicesService: InvoicesService,
+    private externalVagasService: ExternalVagasService,
   ) {}
 
   private async attachApplicationsCount(
@@ -225,7 +227,22 @@ export class VagasService {
       qb.orderBy('vaga.publishedAt', 'DESC');
     }
 
-    return paginate(qb, page, limit);
+    const own = await paginate(qb, page, limit);
+    if (!dto.includeExternal) return own;
+
+    // As externas começam onde as nossas terminam, inclusive no meio da página.
+    const external = await this.externalVagasService.searchVisible(
+      dto,
+      Math.max(0, (page - 1) * limit - own.total),
+      limit - own.data.length,
+    );
+    const total = own.total + external.total;
+    return {
+      data: [...own.data, ...external.data],
+      total,
+      page: own.page,
+      lastPage: Math.ceil(total / limit),
+    };
   }
 
   /**

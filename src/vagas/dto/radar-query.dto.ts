@@ -6,7 +6,7 @@ import {
   IsString,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { PaginationDto } from '../../common/pagination.dto';
 import { VagaSegment, VagaType, VagaWorkMode } from '../vaga.entity';
 
@@ -49,6 +49,15 @@ export class RadarQueryDto extends PaginationDto {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   feeMin?: number;
+
+  /**
+   * Inclui vagas de outros sites, sempre depois das nossas. Só quem sabe exibir
+   * um link externo deve pedir (sitemap e marketplace de hunters não pedem).
+   */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  includeExternal?: boolean;
 
   /**
    * Ordering strategy:

@@ -23,6 +23,8 @@ import { HunterInterest } from './hunter-interests/hunter-interest.entity';
 import { HunterCandidate } from './hunter-candidates/hunter-candidate.entity';
 import { ProcessShareLink } from './process-share/process-share-link.entity';
 import { SlugTombstone } from './seo/slug-tombstone.entity';
+import { ExternalVaga } from './external-vagas/external-vaga.entity';
+import { ExternalVagaRegion } from './external-vagas/external-vaga-region.entity';
 
 dotenv.config();
 
@@ -55,6 +57,8 @@ export const AppDataSource = new DataSource({
     HunterCandidate,
     ProcessShareLink,
     SlugTombstone,
+    ExternalVaga,
+    ExternalVagaRegion,
   ],
   migrations: [
     'src/migrations/*.ts',

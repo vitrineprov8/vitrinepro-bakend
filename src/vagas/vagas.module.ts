@@ -14,6 +14,7 @@ import { VagaPublishLedgerModule } from '../vaga-publish-ledger/vaga-publish-led
 import { TeamsModule } from '../teams/teams.module';
 import { SeoModule } from '../seo/seo.module';
 import { InvoicesModule } from '../invoices/invoices.module';
+import { ExternalVagasModule } from '../external-vagas/external-vagas.module';
 
 @Module({
   imports: [
@@ -27,6 +28,8 @@ import { InvoicesModule } from '../invoices/invoices.module';
     SeoModule,
     // Faturas de fee (T-E07) — bloqueio de publish por inadimplência.
     InvoicesModule,
+    // Vagas de outros sites, listadas depois das nossas no Radar.
+    ExternalVagasModule,
   ],
   providers: [VagasService],
   controllers: [VagasController, AdminVagasController],

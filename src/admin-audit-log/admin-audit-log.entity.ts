@@ -48,6 +48,10 @@ export enum AdminAuditAction {
   // log recebe o próprio userId (é o "ator" aqui, não um admin de verdade) —
   // mantém o mesmo trilho de auditoria sem exigir uma coluna nova.
   USER_SELF_ANONYMIZE = 'USER_SELF_ANONYMIZE',
+  // Vagas externas
+  EXTERNAL_VAGAS_REGION_UPDATE = 'EXTERNAL_VAGAS_REGION_UPDATE',
+  EXTERNAL_VAGAS_DISABLE_ALL = 'EXTERNAL_VAGAS_DISABLE_ALL',
+  EXTERNAL_VAGA_VISIBILITY = 'EXTERNAL_VAGA_VISIBILITY',
 }
 
 @Entity('admin_audit_logs')
