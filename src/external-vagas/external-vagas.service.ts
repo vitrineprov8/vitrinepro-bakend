@@ -115,6 +115,11 @@ export class ExternalVagasService {
     return { data: rows.map((v) => this.toPublic(v)), total };
   }
 
+  /** Quantas vagas externas o público vê agora. */
+  async countVisible(): Promise<number> {
+    return (await this.searchVisible({}, 0, 0)).total;
+  }
+
   private toPublic(v: ExternalVaga): PublicExternalVaga {
     return {
       id: v.id,

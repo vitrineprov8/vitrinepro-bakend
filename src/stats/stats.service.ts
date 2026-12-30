@@ -16,11 +16,14 @@ import {
 import { SavedVaga } from '../saved-vagas/saved-vaga.entity';
 import { TeamContextHelper } from '../teams/team-context.helper';
 import { companyAccountSql } from '../users/company-account';
+import { ExternalVagasService } from '../external-vagas/external-vagas.service';
 import { PLAN_PRICES_BRL } from '../plans/plan-limits';
 
 export interface HomeStats {
   /** Vagas PUBLISHED e não expiradas. */
   openVagas: number;
+  /** Vagas de outros sites visíveis agora; não somam em `companies`. */
+  externalVagas: number;
   /** Contas de profissionais (não-empresa). */
   professionals: number;
   /** Empresas (contas empresa + Team/Enterprise com vaga publicada). */
@@ -136,6 +139,7 @@ export class StatsService {
     @InjectRepository(SavedVaga)
     private readonly savedVagasRepository: Repository<SavedVaga>,
     private readonly teamContextHelper: TeamContextHelper,
+    private readonly externalVagasService: ExternalVagasService,
   ) {}
 
   /**
@@ -143,10 +147,10 @@ export class StatsService {
    *
    * Apenas métricas calculáveis a partir do schema atual.
    * Fees pagos / placements / hunters verificados dependem de B9/B11/B8 e
-   * ainda não existem — o frontend cobre essas com mock.
+   * ainda não existem e por isso não são exibidos.
    */
   async home(): Promise<HomeStats> {
-    const [openVagas, totalUsers, companies] = await Promise.all([
+    const [openVagas, totalUsers, companies, externalVagas] = await Promise.all([
       this.vagasRepository
         .createQueryBuilder('vaga')
         .where('vaga.status = :status', { status: VagaStatus.PUBLISHED })
@@ -157,9 +161,15 @@ export class StatsService {
         .createQueryBuilder('u')
         .where(companyAccountSql('u', { hiringNow: true }))
         .getCount(),
+      this.externalVagasService.countVisible(),
     ]);
 
-    return { openVagas, professionals: totalUsers - companies, companies };
+    return {
+      openVagas,
+      externalVagas,
+      professionals: totalUsers - companies,
+      companies,
+    };
   }
 
   // ── Hunter ───────────────────────────────────────────────────────────────
