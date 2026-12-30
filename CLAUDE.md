@@ -202,7 +202,9 @@ O backend **sempre** refletiu a troca na hora — `PlanLimitGuard`, `PlansServic
 
 ### B22 — Split de placement negociável por empresa
 - `User` ganhou `placementPlatformSharePercent` (int, nullable — `null` = usa `DEFAULT_PLATFORM_SHARE_PERCENT`) e `placementSplitHistory` (jsonb array — audit trail escopado até o B23 existir). `Placement` ganhou `platformSharePercentApplied` (snapshot congelado no P1).
-- `PlacementsService.resolvePlatformSharePercent(vagaCreatedById)` lê o split da empresa dona da vaga; `markHired` usa isso em vez das constantes fixas do B9 (`PLACEMENT_HUNTER_SHARE`/`PLACEMENT_PLATFORM_SHARE`, agora só `@deprecated`).
+- `PlacementsService.resolvePlatformSharePercent(vagaCreatedById)` lê o split da empresa dona da vaga; `markHired` usa isso em vez das constantes fixas do B9 (removidas).
+- **Default 10% plataforma / 90% hunter desde 2026-12-30** (antes 25/75). Placements já criados mantêm o percentual congelado. No front, o valor exibido vem de `app/utils/marketplace.ts`: mudar os dois juntos.
+- **"É empresa" não é só `isCompany`** (2026-12-30): conta hunter/candidato que recebe plano Team/Enterprise pelo admin continua com `isCompany=false`. O contador da home e `/admin/empresas` usam `companyAccountSql()` (`users/company-account.ts`).
 - Endpoints admin `GET /admin/empresas` + `PATCH /admin/empresas/:id/placement-split` (motivo obrigatório) usam o padrão `RolesGuard`+`@Roles(ADMIN)` (igual `HuntersController`), diferente do check manual do `qaForceAdvance` (B9).
 - **Renegociação não é retroativa** — confirmado E2E: mudar o split depois não altera `platformSharePercentApplied`/`hunterShareAmount`/`platformShareAmount` de placements já criados, só os futuros.
 - Migração `1749700000000-b22-placement-split`.
@@ -282,6 +284,7 @@ O backend **sempre** refletiu a troca na hora — `PlanLimitGuard`, `PlansServic
   3. **Aparência visual** — `computer.screenshot` deu timeout em todas as tentativas neste ambiente (gotcha #2 já documentado; `javascript_tool` respondia em 23ms, então era a captura, não a app). A validação de UI foi por DOM + estilo computado (tokens resolvendo, alturas de botão, ausência de texto cortado, zero overflow em 1280px e 390px). **Ninguém olhou a tela** — se o layout estiver feio, os testes teriam passado igual.
 
 ### B9 — Placements
+- **Garantia por vaga (2026-12-30)**: `vagas.guaranteeDays` (30–180, default 90), congelada em `placements.guaranteeDays` no `markHired`; null = 90. Migração `1753200000000-vaga-guarantee-days`, que também troca salário/fee 0 por null.
 - Novo módulo `placements` (`placement.entity.ts`/`.service.ts`/`.controller.ts`/`.module.ts`, migração `1749600000000-b9-placements`). Spec: `design-spec/06_ADMIN_E_FLUXOS_TRANSVERSAIS.md §P`.
 - Fee/hunterShare/platformShare/garantia só existem quando a candidatura é `source=HUNTER` (com `submittedByHunterId`). Contratação direta nasce `CONFIRMED` sem fee/garantia — é só um registro de auditoria (insumo do B12).
 - Split confirmado com número real: fee R$3.500 (50% de R$7.000) → hunter R$2.625 (75%) / plataforma R$875 (25%) — bate exato com o exemplo do design-spec.

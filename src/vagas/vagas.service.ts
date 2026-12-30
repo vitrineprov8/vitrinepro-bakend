@@ -480,6 +480,7 @@ export class VagasService {
       feeAmount: dto.feeAmount ?? null,
       maxHunters: dto.maxHunters ?? 5,
       exclusivityDays: dto.exclusivityDays ?? 90,
+      guaranteeDays: dto.guaranteeDays ?? 90,
     });
 
     return this.vagasRepository.save(vaga);
@@ -568,6 +569,7 @@ export class VagasService {
       feeAmount: dto.feeAmount !== undefined ? dto.feeAmount ?? null : vaga.feeAmount,
       maxHunters: dto.maxHunters !== undefined ? dto.maxHunters : vaga.maxHunters,
       exclusivityDays: dto.exclusivityDays !== undefined ? dto.exclusivityDays : vaga.exclusivityDays,
+      guaranteeDays: dto.guaranteeDays ?? vaga.guaranteeDays,
     });
 
     return this.vagasRepository.save(vaga);

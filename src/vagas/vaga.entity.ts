@@ -148,6 +148,14 @@ export class Vaga {
   @Column({ type: 'int', default: 90 })
   exclusivityDays: number;
 
+  /**
+   * Garantia de reposição, em dias, para contratações via hunter. Copiada para
+   * o placement em `markHired`: editar a vaga depois não muda contratações
+   * já registradas.
+   */
+  @Column({ type: 'int', default: 90 })
+  guaranteeDays: number;
+
   @ManyToOne(() => User, { onDelete: 'SET NULL' })
   @JoinColumn({ name: 'createdById' })
   createdBy: User | null;

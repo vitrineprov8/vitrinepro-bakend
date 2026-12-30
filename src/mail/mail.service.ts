@@ -173,6 +173,7 @@ export class MailService {
     vagaTitle: string,
     autoConfirmed: boolean,
     guaranteeEndsAt: Date,
+    guaranteeDays: number,
     placementId: string,
   ): Promise<SendMailResult> {
     const link = `${this.frontendUrl}/app/placements/${placementId}`;
@@ -183,6 +184,7 @@ export class MailService {
         vagaTitle,
         autoConfirmed,
         guaranteeEndsAt,
+        guaranteeDays,
         link,
       ),
     );

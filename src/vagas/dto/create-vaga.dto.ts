@@ -3,15 +3,18 @@ import {
   IsDateString,
   IsEmail,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { ZeroToNull } from '../../common/zero-to-null.transform';
 import { VagaSegment, VagaStatus, VagaType, VagaWorkMode } from '../vaga.entity';
 
 export class CreateVagaDto {
@@ -49,13 +52,15 @@ export class CreateVagaDto {
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  salaryMin?: number;
+  @ZeroToNull()
+  salaryMin?: number | null;
 
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  salaryMax?: number;
+  @ZeroToNull()
+  salaryMax?: number | null;
 
   @IsOptional()
   @IsDateString()
@@ -99,14 +104,16 @@ export class CreateVagaDto {
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  feePercent?: number;
+  @ZeroToNull()
+  feePercent?: number | null;
 
   /** Fixed fee value in R$ — alternative/complement to feePercent. */
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  feeAmount?: number;
+  @ZeroToNull()
+  feeAmount?: number | null;
 
   /** Max simultaneous ACCEPTED hunters on this vaga. Default 5. */
   @IsOptional()
@@ -121,4 +128,12 @@ export class CreateVagaDto {
   @IsNumber({ maxDecimalPlaces: 0 })
   @Min(1)
   exclusivityDays?: number;
+
+  /** Garantia de reposição (dias) para contratações via hunter. Default 90. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(30)
+  @Max(180)
+  guaranteeDays?: number;
 }

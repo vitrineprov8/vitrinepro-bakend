@@ -131,6 +131,7 @@ export class HunterInterestsService {
             feeAmount: hi.vaga.feeAmount,
             maxHunters: hi.vaga.maxHunters,
             exclusivityDays: hi.vaga.exclusivityDays,
+            guaranteeDays: hi.vaga.guaranteeDays,
             // Only expose the contact phone if the owner has accepted this hunter
             hunterContactPhone:
               hi.status === HunterInterestStatus.ACCEPTED

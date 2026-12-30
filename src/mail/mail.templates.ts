@@ -180,6 +180,7 @@ export function placementConfirmedTemplate(
   vagaTitle: string,
   autoConfirmed: boolean,
   guaranteeEndsAt: Date,
+  guaranteeDays: number,
   placementUrl: string,
 ): MailContent {
   const dateLabel = guaranteeEndsAt.toLocaleDateString('pt-BR');
@@ -190,7 +191,7 @@ export function placementConfirmedTemplate(
       `Olá <strong>${companyFirstName}</strong>, o placement de <strong>${vagaTitle}</strong> foi ${
         autoConfirmed ? 'confirmado automaticamente (sem resposta em 7 dias)' : 'confirmado pelo hunter'
       }.<br><br>
-       A garantia de 90 dias vai até <strong>${dateLabel}</strong>. Se o candidato sair antes disso, você pode solicitar reposição gratuita.`,
+       A garantia de ${guaranteeDays} dias vai até <strong>${dateLabel}</strong>. Se o candidato sair antes disso, você pode solicitar reposição gratuita.`,
       { label: 'Ver placement', url: placementUrl },
     ),
   };

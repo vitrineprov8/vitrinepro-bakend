@@ -27,14 +27,12 @@ export enum PlacementRegime {
   PJ = 'PJ',
 }
 
+/** Garantia padrão; cada vaga pode definir a sua (`vaga.guaranteeDays`). */
 export const PLACEMENT_GUARANTEE_DAYS = 90;
 export const PLACEMENT_AUTO_CONFIRM_DAYS = 7;
 
-export const DEFAULT_PLATFORM_SHARE_PERCENT = 25;
-/** @deprecated usar `DEFAULT_PLATFORM_SHARE_PERCENT` (100 - x) — mantido por compat. */
-export const PLACEMENT_HUNTER_SHARE = 0.75;
-/** @deprecated usar `DEFAULT_PLATFORM_SHARE_PERCENT` — mantido por compat. */
-export const PLACEMENT_PLATFORM_SHARE = 0.25;
+/** Parte da plataforma sobre o fee; o hunter recebe o restante (90%). */
+export const DEFAULT_PLATFORM_SHARE_PERCENT = 10;
 
 @Entity('placements')
 export class Placement {
@@ -104,6 +102,10 @@ export class Placement {
 
   @Column({ type: 'boolean', default: false })
   autoConfirmed: boolean;
+
+  /** Prazo da garantia congelado na contratação (cópia de `vaga.guaranteeDays`). Null = 90. */
+  @Column({ type: 'int', nullable: true })
+  guaranteeDays: number | null;
 
   @Column({ type: 'timestamp', nullable: true })
   guaranteeEndsAt: Date | null;

@@ -15,6 +15,7 @@ import {
 } from '../coupons/coupon-redemption.entity';
 import { SavedVaga } from '../saved-vagas/saved-vaga.entity';
 import { TeamContextHelper } from '../teams/team-context.helper';
+import { companyAccountSql } from '../users/company-account';
 import { PLAN_PRICES_BRL } from '../plans/plan-limits';
 
 export interface HomeStats {
@@ -22,7 +23,7 @@ export interface HomeStats {
   openVagas: number;
   /** Contas de profissionais (não-empresa). */
   professionals: number;
-  /** Contas de empresa. */
+  /** Empresas (contas empresa + Team/Enterprise com vaga publicada). */
   companies: number;
 }
 
@@ -145,17 +146,20 @@ export class StatsService {
    * ainda não existem — o frontend cobre essas com mock.
    */
   async home(): Promise<HomeStats> {
-    const [openVagas, professionals, companies] = await Promise.all([
+    const [openVagas, totalUsers, companies] = await Promise.all([
       this.vagasRepository
         .createQueryBuilder('vaga')
         .where('vaga.status = :status', { status: VagaStatus.PUBLISHED })
         .andWhere('(vaga.deadline IS NULL OR vaga.deadline > NOW())')
         .getCount(),
-      this.usersRepository.count({ where: { isCompany: false } }),
-      this.usersRepository.count({ where: { isCompany: true } }),
+      this.usersRepository.count(),
+      this.usersRepository
+        .createQueryBuilder('u')
+        .where(companyAccountSql('u', { hiringNow: true }))
+        .getCount(),
     ]);
 
-    return { openVagas, professionals, companies };
+    return { openVagas, professionals: totalUsers - companies, companies };
   }
 
   // ── Hunter ───────────────────────────────────────────────────────────────

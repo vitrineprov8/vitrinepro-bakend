@@ -19,6 +19,7 @@ import {
 import { VagaApplication, ApplicationSource } from '../vaga-applications/vaga-application.entity';
 import { Vaga } from '../vagas/vaga.entity';
 import { User, UserRole } from '../users/user.entity';
+import { companyAccountSql } from '../users/company-account';
 import { TeamContextHelper } from '../teams/team-context.helper';
 import { MailService } from '../mail/mail.service';
 import { MarkHiredDto } from './dto/mark-hired.dto';
@@ -218,6 +219,7 @@ export class PlacementsService {
       placement.hunterShareAmount = Math.round(feeAmount * (hunterSharePercent / 100) * 100) / 100;
       placement.platformShareAmount = Math.round(feeAmount * (platformSharePercent / 100) * 100) / 100;
       placement.platformSharePercentApplied = platformSharePercent;
+      placement.guaranteeDays = application.vaga.guaranteeDays ?? PLACEMENT_GUARANTEE_DAYS;
       placement.status = PlacementStatus.HIRED;
     } else {
       placement.status = PlacementStatus.CONFIRMED;
@@ -284,7 +286,8 @@ export class PlacementsService {
     placement.status = PlacementStatus.CONFIRMED;
     placement.confirmedAt = now;
     placement.autoConfirmed = opts.autoConfirmed;
-    placement.guaranteeEndsAt = new Date(now.getTime() + PLACEMENT_GUARANTEE_DAYS * DAY_MS);
+    const guaranteeDays = placement.guaranteeDays ?? PLACEMENT_GUARANTEE_DAYS;
+    placement.guaranteeEndsAt = new Date(now.getTime() + guaranteeDays * DAY_MS);
 
     const saved = await this.placementsRepository.save(placement);
 
@@ -298,6 +301,7 @@ export class PlacementsService {
           vaga.title,
           opts.autoConfirmed,
           saved.guaranteeEndsAt as Date,
+          guaranteeDays,
           saved.id,
         );
         void this.notificationsService.create({
@@ -776,13 +780,23 @@ export class PlacementsService {
     const safePage = Math.max(page, 1);
     const skip = (safePage - 1) * safeLimit;
 
-    const [companies, total] = await this.usersRepository.findAndCount({
-      where: { isCompany: true },
-      select: ['id', 'companyName', 'email', 'plan', 'placementPlatformSharePercent'],
-      order: { companyName: 'ASC' },
-      skip,
-      take: safeLimit,
-    });
+    const [companies, total] = await this.usersRepository
+      .createQueryBuilder('u')
+      .select([
+        'u.id',
+        'u.companyName',
+        'u.firstName',
+        'u.lastName',
+        'u.email',
+        'u.plan',
+        'u.placementPlatformSharePercent',
+      ])
+      .where(companyAccountSql('u'))
+      .orderBy('u.companyName', 'ASC')
+      .addOrderBy('u.id', 'ASC')
+      .skip(skip)
+      .take(safeLimit)
+      .getManyAndCount();
 
     const data = await Promise.all(
       companies.map(async (c) => {
@@ -795,7 +809,7 @@ export class PlacementsService {
 
         return {
           id: c.id,
-          companyName: c.companyName,
+          companyName: c.companyName ?? `${c.firstName} ${c.lastName}`.trim(),
           email: c.email,
           plan: c.plan,
           vagasCount,
@@ -820,7 +834,12 @@ export class PlacementsService {
   }> {
     const company = await this.usersRepository.findOne({ where: { id: companyId } });
     if (!company) throw new NotFoundException('Empresa não encontrada.');
-    if (!company.isCompany) {
+    const isCompanyAccount = await this.usersRepository
+      .createQueryBuilder('u')
+      .where('u.id = :companyId', { companyId })
+      .andWhere(companyAccountSql('u'))
+      .getExists();
+    if (!isCompanyAccount) {
       throw new BadRequestException('Esta conta não é uma conta empresa.');
     }
 
