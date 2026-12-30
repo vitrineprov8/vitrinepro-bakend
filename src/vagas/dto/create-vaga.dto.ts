@@ -133,7 +133,7 @@ export class CreateVagaDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(30)
+  @Min(1)
   @Max(180)
   guaranteeDays?: number;
 }
